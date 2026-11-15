@@ -188,24 +188,26 @@ impl PciDb {
 
             if !line.starts_with('\t') {
                 // Vendor line: "XXXX  Vendor Name"
-                let parts: Vec<&str> = line.splitn(2, ' ').collect();
-                if parts.len() >= 2 {
-                    if let Ok(vid) = u16::from_str_radix(parts[0], 16) {
-                        let name = parts[1].trim().to_string();
-                        self.vendors.insert(vid, (name, HashMap::new()));
-                        current_vendor = Some(vid);
+                if let Some((id_str, name)) = line.split_once(|c: char| c.is_whitespace()) {
+                    if let Ok(vid) = u16::from_str_radix(id_str, 16) {
+                        let name = name.trim().to_string();
+                        if !name.is_empty() {
+                            self.vendors.insert(vid, (name, HashMap::new()));
+                            current_vendor = Some(vid);
+                        }
                     }
                 }
             } else if line.starts_with('\t') && !line.starts_with("\t\t") {
                 // Device line: "\tXXXX  Device Name"
                 if let Some(vid) = current_vendor {
                     let trimmed = line.trim_start_matches('\t');
-                    let parts: Vec<&str> = trimmed.splitn(2, ' ').collect();
-                    if parts.len() >= 2 {
-                        if let Ok(did) = u16::from_str_radix(parts[0], 16) {
-                            let name = parts[1].trim().to_string();
-                            if let Some((_, devices)) = self.vendors.get_mut(&vid) {
-                                devices.insert(did, name);
+                    if let Some((id_str, name)) = trimmed.split_once(|c: char| c.is_whitespace()) {
+                        if let Ok(did) = u16::from_str_radix(id_str, 16) {
+                            let name = name.trim().to_string();
+                            if !name.is_empty() {
+                                if let Some((_, devices)) = self.vendors.get_mut(&vid) {
+                                    devices.insert(did, name);
+                                }
                             }
                         }
                     }
@@ -288,4 +290,50 @@ pub fn collect() -> Result<(), String> {
     println!("pci.count={idx}");
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_class_name() {
+        assert_eq!(class_name(0x010601), "Serial ATA controller (AHCI 1.0)");
+        assert_eq!(class_name(0x020000), "Ethernet controller");
+        assert_eq!(class_name(0x030000), "VGA compatible controller");
+        assert_eq!(class_name(0x0c0330), "USB controller (xHCI)");
+    }
+
+    #[test]
+    fn test_hex_parsing() {
+        assert_eq!(hex_u16("0x10de"), 0x10de);
+        assert_eq!(hex_u16("8086"), 0x8086);
+        assert_eq!(hex_u32("0x030000"), 0x030000);
+    }
+
+    #[test]
+    fn test_pci_db_parse_and_lookup() {
+        let mock_pci_ids = r#"
+# Sample comment
+8086  Intel Corporation
+	1234  Ethernet Controller I225-V
+	5678  Iris Xe Graphics
+10de  NVIDIA Corporation
+	2504  GA106 [GeForce RTX 3060 Lite Hash Rate]
+"#;
+        let mut db = PciDb { vendors: HashMap::new() };
+        db.parse(mock_pci_ids);
+
+        let (vn, dn) = db.lookup(0x8086, 0x1234);
+        assert_eq!(vn, Some("Intel Corporation"));
+        assert_eq!(dn, Some("Ethernet Controller I225-V"));
+
+        let (vn2, dn2) = db.lookup(0x10de, 0x2504);
+        assert_eq!(vn2, Some("NVIDIA Corporation"));
+        assert_eq!(dn2, Some("GA106 [GeForce RTX 3060 Lite Hash Rate]"));
+
+        let (vn3, dn3) = db.lookup(0x9999, 0x0001);
+        assert_eq!(vn3, None);
+        assert_eq!(dn3, None);
+    }
 }

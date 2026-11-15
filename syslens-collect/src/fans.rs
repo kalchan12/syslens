@@ -14,61 +14,63 @@ pub fn collect() -> Result<(), String> {
 
     // Hwmon fan inputs
     if hwmon_dir.is_dir() {
-        let mut hwmons: Vec<_> = fs::read_dir(hwmon_dir)
-            .map_err(|e| format!("cannot read {hwmon_dir:?}: {e}"))?
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .map(|n| n.starts_with("hwmon"))
-                    .unwrap_or(false)
-            })
-            .collect();
-        hwmons.sort();
-
-        for hw in hwmons {
-            let hw_name = hw.file_name().and_then(|n| n.to_str()).unwrap_or("hwmon");
-            let mut inputs: Vec<_> = fs::read_dir(&hw)
-                .map_err(|e| format!("cannot read {:?}: {e}", hw))?
+        if let Ok(entries) = fs::read_dir(hwmon_dir) {
+            let mut hwmons: Vec<_> = entries
                 .filter_map(|e| e.ok())
                 .map(|e| e.path())
                 .filter(|p| {
-                    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                    name.starts_with("fan") && name.ends_with("_input")
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|n| n.starts_with("hwmon"))
+                        .unwrap_or(false)
                 })
                 .collect();
-            inputs.sort();
+            hwmons.sort();
 
-            for input_path in inputs {
-                let val_str = read_line(&input_path);
-                let rpm: u32 = val_str.parse().unwrap_or(0);
-                if rpm == 0 {
+            for hw in hwmons {
+                let hw_name = hw.file_name().and_then(|n| n.to_str()).unwrap_or("hwmon");
+                let Ok(entries) = fs::read_dir(&hw) else {
                     continue;
+                };
+                let mut inputs: Vec<_> = entries
+                    .filter_map(|e| e.ok())
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                        name.starts_with("fan") && name.ends_with("_input")
+                    })
+                    .collect();
+                inputs.sort();
+
+                for input_path in inputs {
+                    let val_str = read_line(&input_path);
+                    let Ok(rpm) = val_str.parse::<u32>() else {
+                        continue;
+                    };
+
+                    let fname = input_path.file_name().and_then(|s| s.to_str()).unwrap_or("fan");
+                    let stem = fname.strip_suffix("_input").unwrap_or(fname);
+                    let key = format!("fan.hwmon.{hw_name}.{stem}");
+
+                    println!("{key}.rpm={rpm}");
+
+                    // Also store in the sequential index for rendering
+                    let label_path = input_path.with_file_name(format!("{stem}_label"));
+                    let label = if label_path.exists() {
+                        read_line(&label_path)
+                    } else {
+                        String::new()
+                    };
+                    let display_name = if label.is_empty() {
+                        format!("Fan {}", fidx + 1)
+                    } else {
+                        label
+                    };
+
+                    println!("fan.{fidx}.name={display_name}");
+                    println!("fan.{fidx}.rpm={rpm}");
+                    fidx += 1;
                 }
-
-                let fname = input_path.file_name().and_then(|s| s.to_str()).unwrap_or("fan");
-                let stem = fname.strip_suffix("_input").unwrap_or(fname);
-                let key = format!("fan.hwmon.{hw_name}.{stem}");
-
-                println!("{key}.rpm={rpm}");
-
-                // Also store in the sequential index for rendering
-                let label_path = input_path.with_file_name(format!("{stem}_label"));
-                let label = if label_path.exists() {
-                    read_line(&label_path)
-                } else {
-                    String::new()
-                };
-                let display_name = if label.is_empty() {
-                    format!("Fan {}", fidx + 1)
-                } else {
-                    label
-                };
-
-                println!("fan.{fidx}.name={display_name}");
-                println!("fan.{fidx}.rpm={rpm}");
-                fidx += 1;
             }
         }
     }

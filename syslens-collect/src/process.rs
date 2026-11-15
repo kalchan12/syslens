@@ -1,7 +1,16 @@
 use std::fs;
 use std::path::Path;
 
-const HERTZ: f64 = 100.0;
+fn get_hertz() -> f64 {
+    unsafe {
+        let tck = libc::sysconf(libc::_SC_CLK_TCK);
+        if tck > 0 {
+            tck as f64
+        } else {
+            100.0
+        }
+    }
+}
 
 struct ProcInfo {
     pid: u32,
@@ -22,6 +31,10 @@ fn read_line(path: &Path) -> String {
 
 fn parse_stat(path: &Path) -> Option<(u32, String, String, u64, u64, u64)> {
     let content = fs::read_to_string(path).ok()?;
+    parse_stat_str(&content)
+}
+
+pub fn parse_stat_str(content: &str) -> Option<(u32, String, String, u64, u64, u64)> {
     let close_paren = content.rfind(')')?;
     let open_paren = content.find('(')?;
 
@@ -160,14 +173,16 @@ pub fn collect() -> Result<(), String> {
     println!("process.zombie={zombie}");
     println!("process.stopped={stopped}");
 
+    let hertz = get_hertz();
+
     // Top processes by approximate CPU usage
-    // CPU% = (total_time / HERTZ) / (uptime - starttime/HERTZ) * 100
+    // CPU% = (total_time / hertz) / (uptime - starttime/hertz) * 100
     // MEM% = vm_rss / total_mem_kb * 100
     let mut with_cpu: Vec<(f64, f64, &ProcInfo)> = processes
         .iter()
         .map(|p| {
-            let total_time = (p.utime + p.stime) as f64 / HERTZ;
-            let runtime = uptime - p.starttime as f64 / HERTZ;
+            let total_time = (p.utime + p.stime) as f64 / hertz;
+            let runtime = uptime - p.starttime as f64 / hertz;
             let cpu_pct = if runtime > 0.0 {
                 (total_time / runtime) * 100.0
             } else {
@@ -206,4 +221,37 @@ pub fn collect() -> Result<(), String> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_stat_str() {
+        let content = "1234 (bash) S 100 1234 100 0 -1 4194304 123 0 0 0 10 20 0 0 20 0 1 0 5000 12345 100";
+        let res = parse_stat_str(content);
+        assert!(res.is_some());
+        let (pid, comm, state, utime, stime, starttime) = res.unwrap();
+        assert_eq!(pid, 1234);
+        assert_eq!(comm, "bash");
+        assert_eq!(state, "S");
+        assert_eq!(utime, 10);
+        assert_eq!(stime, 20);
+        assert_eq!(starttime, 5000);
+    }
+
+    #[test]
+    fn test_parse_stat_with_spaces_in_comm() {
+        let content = "5678 (Web Content) R 100 5678 100 0 -1 4194304 123 0 0 0 15 25 0 0 20 0 1 0 6000 12345 100";
+        let res = parse_stat_str(content);
+        assert!(res.is_some());
+        let (pid, comm, state, utime, stime, starttime) = res.unwrap();
+        assert_eq!(pid, 5678);
+        assert_eq!(comm, "Web Content");
+        assert_eq!(state, "R");
+        assert_eq!(utime, 15);
+        assert_eq!(stime, 25);
+        assert_eq!(starttime, 6000);
+    }
 }

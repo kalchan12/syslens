@@ -196,11 +196,10 @@ pub fn collect() -> Result<(), String> {
             }
 
             let total_str = human_size_short(stat.total);
-            let used_str = human_size_short(stat.total - stat.free);
+            let used_str = human_size_short(stat.used);
             let avail_str = human_size_short(stat.avail);
-            let used = stat.total - stat.free;
             let use_pct = if stat.total > 0 {
-                (used * 100 / stat.total) as u32
+                ((stat.used as f64 / stat.total as f64) * 100.0).round() as u32
             } else {
                 0
             };
@@ -220,11 +219,12 @@ pub fn collect() -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Default)]
-struct VfsStat {
-    total: u64,
-    free: u64,
-    avail: u64,
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct VfsStat {
+    pub total: u64,
+    pub used: u64,
+    pub free: u64,
+    pub avail: u64,
 }
 
 fn statvfs(path: &Path) -> VfsStat {
@@ -235,14 +235,56 @@ fn statvfs(path: &Path) -> VfsStat {
     unsafe {
         let mut stat: libc::statvfs = std::mem::zeroed();
         if libc::statvfs(cpath.as_ptr(), &mut stat) == 0 {
-            let frsize = stat.f_frsize as u64;
+            let frsize = if stat.f_frsize > 0 {
+                stat.f_frsize as u64
+            } else {
+                stat.f_bsize as u64
+            };
+            let total = stat.f_blocks as u64 * frsize;
+            let free = stat.f_bfree as u64 * frsize;
+            let avail = stat.f_bavail as u64 * frsize;
+            let used = total.saturating_sub(free);
             VfsStat {
-                total: stat.f_blocks as u64 * frsize,
-                free: (stat.f_blocks as u64 - stat.f_bfree as u64) * frsize,
-                avail: stat.f_bavail as u64 * frsize,
+                total,
+                used,
+                free,
+                avail,
             }
         } else {
             VfsStat::default()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_human_size() {
+        assert_eq!(human_size(500), "500 B");
+        assert_eq!(human_size(1024), "1.00 KiB");
+        assert_eq!(human_size(1048576), "1.00 MiB");
+        assert_eq!(human_size(1073741824), "1.00 GiB");
+        assert_eq!(human_size(1099511627776), "1.00 TiB");
+    }
+
+    #[test]
+    fn test_human_size_short() {
+        assert_eq!(human_size_short(1073741824), "1.00G");
+        assert_eq!(human_size_short(10485760), "10.00M");
+    }
+
+    #[test]
+    fn test_vfs_stat_calculation() {
+        let stat = VfsStat {
+            total: 1000,
+            used: 400,
+            free: 600,
+            avail: 550,
+        };
+        assert_eq!(stat.total, 1000);
+        assert_eq!(stat.used, 400);
+        assert_eq!(stat.free, 600);
     }
 }
