@@ -1,13 +1,25 @@
 PREFIX ?= /usr/local
 BINDIR = $(DESTDIR)$(PREFIX)/bin
 
-.PHONY: all build install uninstall clean
+.PHONY: all build test check install uninstall clean
 
 all: build
 
 build:
 	cd syslens-collect && cargo build --release
 	cp syslens-collect/target/release/syslens-collect syslens-rust
+
+test:
+	cd syslens-collect && cargo test
+	bash -n syslens
+	bash -n install.sh
+	@echo "All tests and syntax checks passed."
+
+check:
+	cd syslens-collect && cargo check
+	bash -n syslens
+	bash -n install.sh
+	@echo "All static checks passed."
 
 install: build
 	install -d $(BINDIR)

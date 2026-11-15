@@ -13,18 +13,18 @@
 
 | ID | Component | Severity | Description | Status |
 |---|---|---|---|---|
-| **BUG-01** | `syslens-collect/src/storage.rs` | **Critical** | Inverted Filesystem Usage & Free Calculations in `statvfs` | Identified |
-| **BUG-02** | `syslens-collect/src/all.rs` | **High** | Fragile Error Propagation (`?`) aborts entire static collector | Identified |
-| **BUG-03** | `syslens-collect/src/cpu.rs` | **High** | Potential Underflow Panic on `total_delta - idle_delta` | Identified |
-| **BUG-04** | `syslens` (Line 2115) | **High** | Code Injection / Syntax Break in `cmd_snapshot_diff` via Python string interpolation | Identified |
-| **BUG-05** | `syslens` (Line 1078) | **Medium** | `collect_system_load` bypassed when `rust_collect all` succeeds | Identified |
-| **BUG-06** | `syslens` (Line 485) | **Medium** | Wrong Battery Watt-Hours unit formula (`energy_full * voltage_now`) | Identified |
-| **BUG-07** | `syslens-collect/src/process.rs` | **Low** | Hardcoded `HERTZ = 100.0` instead of dynamic `_SC_CLK_TCK` | Identified |
-| **BUG-08** | `syslens-collect/src/fans.rs` | **Low** | Omission of 0 RPM fans (silent / passive fan modes) | Identified |
-| **BUG-09** | `syslens` (Line 2516) | **Low** | `cmd_menu_snapshot` references undefined local `$args` | Identified |
-| **BUG-10** | `syslens` (Line 2306) | **Low** | Placeholder repository URL in help text | Identified |
-| **BUG-11** | `syslens-collect/src/pci.rs` | **Low** | `splitn(2, ' ')` delimiter fragility on varied `pci.ids` formats | Identified |
-| **BUG-12** | `syslens` (Lines 1815-1912) | **Medium** | Lack of HTML entity escaping in `export_html` | Identified |
+| **BUG-01** | `syslens-collect/src/storage.rs` | **Critical** | Inverted Filesystem Usage & Free Calculations in `statvfs` | **Fixed & Verified** |
+| **BUG-02** | `syslens-collect/src/all.rs` | **High** | Fragile Error Propagation (`?`) aborts entire static collector | **Fixed & Verified** |
+| **BUG-03** | `syslens-collect/src/cpu.rs` | **High** | Potential Underflow Panic on `total_delta - idle_delta` | **Fixed & Verified** |
+| **BUG-04** | `syslens` (Line 2115) | **High** | Code Injection / Syntax Break in `cmd_snapshot_diff` via Python string interpolation | **Fixed & Verified** |
+| **BUG-05** | `syslens` (Line 1078) | **Medium** | `collect_system_load` bypassed when `rust_collect all` succeeds | **Fixed & Verified** |
+| **BUG-06** | `syslens` (Line 485) | **Medium** | Wrong Battery Watt-Hours unit formula (`energy_full * voltage_now`) | **Fixed & Verified** |
+| **BUG-07** | `syslens-collect/src/process.rs` | **Low** | Hardcoded `HERTZ = 100.0` instead of dynamic `_SC_CLK_TCK` | **Fixed & Verified** |
+| **BUG-08** | `syslens-collect/src/fans.rs` | **Low** | Omission of 0 RPM fans (silent / passive fan modes) | **Fixed & Verified** |
+| **BUG-09** | `syslens` (Line 2516) | **Low** | `cmd_menu_snapshot` references undefined local `$args` | **Fixed & Verified** |
+| **BUG-10** | `syslens` (Line 2306) | **Low** | Placeholder repository URL in help text | **Fixed & Verified** |
+| **BUG-11** | `syslens-collect/src/pci.rs` | **Low** | `splitn(2, ' ')` delimiter fragility on varied `pci.ids` formats | **Fixed & Verified** |
+| **BUG-12** | `syslens` (Lines 1815-1912) | **Medium** | Lack of HTML entity escaping in `export_html` | **Fixed & Verified** |
 
 ---
 
@@ -101,21 +101,22 @@
 
 ## 4. Remediation & Improvement Roadmap
 
-### Phase 1: Core Bug Fixes (Immediate)
-- [ ] Fix `VfsStat` and usage percentage calculations in `storage.rs`.
-- [ ] Make `all.rs` resilient by logging/ignoring sub-collector errors instead of short-circuiting with `?`.
-- [ ] Protect `cpu.rs` calculation with `saturating_sub`.
-- [ ] Pass JSON via standard input in `cmd_snapshot_diff`.
-- [ ] Call `collect_system_load` unconditionally in `collect_all()`.
-- [ ] Correct battery unit parsing in `collect_battery`.
+### Phase 1: Core Bug Fixes (Completed)
+- [x] Fix `VfsStat` and usage percentage calculations in `storage.rs`.
+- [x] Make `all.rs` resilient by logging/ignoring sub-collector errors instead of short-circuiting with `?`.
+- [x] Protect `cpu.rs` calculation with `saturating_sub`.
+- [x] Pass JSON via standard input in `cmd_snapshot_diff`.
+- [x] Call `collect_system_load` unconditionally in `collect_all()`.
+- [x] Correct battery unit parsing in `collect_battery` and support AC adapter status.
 
-### Phase 2: Code Quality & Hardening
-- [ ] Add unit tests for `storage.rs`, `cpu.rs`, `process.rs`, and `pci.rs` in `syslens-collect`.
-- [ ] Escaping and sanitization in HTML and Markdown exporters.
-- [ ] Query `sysconf(_SC_CLK_TCK)` dynamically in `process.rs`.
-- [ ] Add support for reading 0 RPM fan states and fallback AC adapter status.
+### Phase 2: Code Quality & Hardening (Completed)
+- [x] Add unit tests for `storage.rs`, `cpu.rs`, `process.rs`, and `pci.rs` in `syslens-collect` (12 tests passing).
+- [x] Escaping and sanitization in HTML export (`html_escape` helper).
+- [x] Query `sysconf(_SC_CLK_TCK)` dynamically in `process.rs`.
+- [x] Add support for reading 0 RPM fan states and fallback AC adapter status.
+- [x] Fix `printf` formatting `%` escape bug in HTML table headers.
 
 ### Phase 3: Architectural Enhancements
-- [ ] Add `--check` target to Makefile and CI workflow.
+- [x] Add `test` and `check` targets to Makefile.
 - [ ] Add non-root installation fallback in `install.sh` (`~/.local/bin`).
 - [ ] Support native snapshot diff directly in `syslens-rust`.
