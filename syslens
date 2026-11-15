@@ -461,43 +461,57 @@ collect_storage() {
 # -- Battery --
 collect_battery() {
   local bidx=0
-  for bat in /sys/class/power_supply/BAT[0-9]*; do
-    [[ -d "$bat" ]] || continue
-    local name="${bat##*/}"
-    store "battery.${bidx}.name" "$name"
-    store "battery.${bidx}.status" "$(safe_read_line "$bat/status")"
-    local cap
-    cap=$(safe_read_line "$bat/capacity")
-    store "battery.${bidx}.capacity" "$cap"
-    local energy_full energy_now voltage_now
-    energy_full=$(safe_read_line "$bat/energy_full" 2>/dev/null || echo "0")
-    energy_now=$(safe_read_line "$bat/energy_now" 2>/dev/null || echo "0")
-    voltage_now=$(safe_read_line "$bat/voltage_now" 2>/dev/null || echo "0")
-    store "battery.${bidx}.energy_full" "$energy_full"
-    store "battery.${bidx}.energy_now" "$energy_now"
-    store "battery.${bidx}.voltage" "$voltage_now"
-    store "battery.${bidx}.technology" "$(safe_read_line "$bat/technology")"
-    store "battery.${bidx}.model" "$(safe_read_line "$bat/model_name")"
-    store "battery.${bidx}.manufacturer" "$(safe_read_line "$bat/manufacturer")"
-
-    # Compute watt-hours (µWh * µV / 10^12)
-    if [[ "$voltage_now" -gt 0 && "$energy_full" -gt 0 ]]; then
-      local total=$((energy_full * voltage_now))
-      local wh_int=$((total / 1000000000000))
-      local wh_frac=$(((total % 1000000000000) * 10 / 1000000000000))
-      store "battery.${bidx}.wh_design" "${wh_int}.${wh_frac}"
-    fi
-    ((bidx++)) || true
-  done
-  store "battery.count" "$bidx"
-
-  # Also check AC adapter
   local ac_idx=0
-  for ac in /sys/class/power_supply/AC[0-9]*; do
-    [[ -d "$ac" ]] || continue
-    store "ac.${ac_idx}.online" "$(safe_read_line "$ac/online")"
-    ((ac_idx++)) || true
+
+  for ps in /sys/class/power_supply/*; do
+    [[ -d "$ps" ]] || continue
+    local type
+    type=$(safe_read_line "$ps/type")
+    local name="${ps##*/}"
+
+    if [[ "$type" == "Battery" || "$name" =~ ^BAT ]]; then
+      store "battery.${bidx}.name" "$name"
+      store "battery.${bidx}.status" "$(safe_read_line "$ps/status")"
+      local cap
+      cap=$(safe_read_line "$ps/capacity")
+      store "battery.${bidx}.capacity" "$cap"
+      local energy_full energy_now voltage_now charge_full charge_now
+      energy_full=$(safe_read_line "$ps/energy_full" 2>/dev/null || echo "0")
+      energy_now=$(safe_read_line "$ps/energy_now" 2>/dev/null || echo "0")
+      charge_full=$(safe_read_line "$ps/charge_full" 2>/dev/null || echo "0")
+      charge_now=$(safe_read_line "$ps/charge_now" 2>/dev/null || echo "0")
+      voltage_now=$(safe_read_line "$ps/voltage_now" 2>/dev/null || echo "0")
+      store "battery.${bidx}.energy_full" "$energy_full"
+      store "battery.${bidx}.energy_now" "$energy_now"
+      store "battery.${bidx}.charge_full" "$charge_full"
+      store "battery.${bidx}.charge_now" "$charge_now"
+      store "battery.${bidx}.voltage" "$voltage_now"
+      store "battery.${bidx}.technology" "$(safe_read_line "$ps/technology")"
+      store "battery.${bidx}.model" "$(safe_read_line "$ps/model_name")"
+      store "battery.${bidx}.manufacturer" "$(safe_read_line "$ps/manufacturer")"
+
+      # Compute watt-hours
+      if [[ "${energy_full:-0}" -gt 0 ]]; then
+        local wh_int=$((energy_full / 1000000))
+        local wh_frac=$(((energy_full % 1000000) / 100000))
+        store "battery.${bidx}.wh_design" "${wh_int}.${wh_frac}"
+      elif [[ "${charge_full:-0}" -gt 0 && "${voltage_now:-0}" -gt 0 ]]; then
+        local total=$((charge_full * voltage_now))
+        local wh_int=$((total / 1000000000000))
+        local wh_frac=$(((total % 1000000000000) / 100000000000))
+        store "battery.${bidx}.wh_design" "${wh_int}.${wh_frac}"
+      fi
+      ((bidx++)) || true
+    elif [[ "$type" == "Mains" || "$name" =~ ^(AC|ADP|line) ]]; then
+      local online
+      online=$(safe_read_line "$ps/online")
+      store "ac.${ac_idx}.name" "$name"
+      store "ac.${ac_idx}.online" "${online:-0}"
+      ((ac_idx++)) || true
+    fi
   done
+
+  store "battery.count" "$bidx"
   store "ac.count" "$ac_idx"
 }
 
@@ -1082,8 +1096,9 @@ collect_all() {
     collect_usb
     collect_pci
     collect_processes
-    collect_system_load
   fi
+
+  collect_system_load
 
   # These use stored PCI data (populated by Rust 'all' or by collect_pci)
   collect_gpu
@@ -1251,7 +1266,21 @@ render_storage() {
 
 render_battery() {
   local count=$(get battery.count)
-  [[ "$count" -eq 0 ]] && return
+  local ac_count=$(get ac.count)
+  if [[ "$count" -eq 0 ]]; then
+    if [[ "$ac_count" -gt 0 ]]; then
+      section "Power"
+      local online=$(get ac.0.online)
+      if [[ "$online" == "1" ]]; then
+        kv "AC Adapter" "Connected (Online)" "$G"
+      else
+        kv "AC Adapter" "Disconnected (Offline)" "$Y"
+      fi
+      kv "Battery" "Not detected" "$D"
+      section_end
+    fi
+    return
+  fi
   section "Battery"
   for ((i=0; i<count; i++)); do
     local name=$(get "battery.${i}.name")
@@ -1812,6 +1841,15 @@ export_markdown() {
   printf "\n---\n*Generated by syslens v%s on %s*\n" "$VERSION" "$(date '+%Y-%m-%d %H:%M:%S')"
 }
 
+html_escape() {
+  local s="$1"
+  s="${s//&/&amp;}"
+  s="${s//</&lt;}"
+  s="${s//>/&gt;}"
+  s="${s//\"/&quot;}"
+  printf '%s' "$s"
+}
+
 export_html() {
   local style="
   <style>
@@ -1862,12 +1900,12 @@ export_html() {
       local fval="$(get "$fkey")"
       if [[ -n "$fval" && "$fval" != "unknown" && "$fval" != "0" && "$fval" != "none" ]]; then
         has_data=true
-        rows+="<tr><td>$flabel</td><td>$fval</td></tr>\n"
+        rows+="<tr><td>$(html_escape "$flabel")</td><td>$(html_escape "$fval")</td></tr>\n"
       fi
     done
 
     if $has_data; then
-      printf "<h2>%s</h2>\n<table>\n" "$title"
+      printf "<h2>%s</h2>\n<table>\n" "$(html_escape "$title")"
       printf "%s" "$rows"
       printf "</table>\n"
     fi
@@ -1879,7 +1917,9 @@ export_html() {
     printf "<h2>Storage</h2>\n<table>\n<tr><th>Device</th><th>Size</th><th>Model</th></tr>\n"
     for ((i=0; i<sc; i++)); do
       printf "<tr><td>%s</td><td>%s</td><td>%s</td></tr>\n" \
-        "$(get storage.${i}.name)" "$(get storage.${i}.size)" "$(get storage.${i}.model)"
+        "$(html_escape "$(get storage.${i}.name)")" \
+        "$(html_escape "$(get storage.${i}.size)")" \
+        "$(html_escape "$(get storage.${i}.model)")"
     done
     printf "</table>\n"
   fi
@@ -1890,7 +1930,8 @@ export_html() {
     printf "<h2>Temperatures</h2>\n<table>\n<tr><th>Sensor</th><th>Temperature</th></tr>\n"
     for ((i=0; i<tc; i++)); do
       printf "<tr><td>%s</td><td>%s°C</td></tr>\n" \
-        "$(get temp.${i}.name)" "$(get temp.${i}.celsius)"
+        "$(html_escape "$(get temp.${i}.name)")" \
+        "$(html_escape "$(get temp.${i}.celsius)")"
     done
     printf "</table>\n"
   fi
@@ -1898,11 +1939,13 @@ export_html() {
   # Processes top
   local topc=$(get process.top_count)
   if [[ "$topc" -gt 0 ]]; then
-    printf "<h2>Top Processes</h2>\n<table>\n<tr><th>PID</th><th>CPU%</th><th>MEM%</th><th>Command</th></tr>\n"
+    printf "<h2>Top Processes</h2>\n<table>\n<tr><th>PID</th><th>CPU%%</th><th>MEM%%</th><th>Command</th></tr>\n"
     for ((i=0; i<topc; i++)); do
       printf "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>\n" \
-        "$(get process.top.${i}.pid)" "$(get process.top.${i}.cpu)" \
-        "$(get process.top.${i}.mem)" "$(get process.top.${i}.cmd)"
+        "$(html_escape "$(get process.top.${i}.pid)")" \
+        "$(html_escape "$(get process.top.${i}.cpu)")" \
+        "$(html_escape "$(get process.top.${i}.mem)")" \
+        "$(html_escape "$(get process.top.${i}.cmd)")"
     done
     printf "</table>\n"
   fi
@@ -2106,19 +2149,22 @@ cmd_snapshot_diff() {
 
   # Compare using python if available
   if has_cmd python3; then
-    python3 -c "
+    python3 -c '
 import json, sys
 
-with open('$target') as f:
-    old = json.load(f)
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as f:
+        old = json.load(f)
+    current = json.load(sys.stdin)
+except Exception as e:
+    print(f"Error loading snapshot: {e}", file=sys.stderr)
+    sys.exit(1)
 
-current = json.loads('''$current_json''')
-
-def flatten(d, prefix=''):
+def flatten(d, prefix=""):
     items = []
     for k, v in d.items():
         if isinstance(v, dict):
-            items.extend(flatten(v, prefix + k + '.'))
+            items.extend(flatten(v, prefix + k + "."))
         else:
             items.append((prefix + k, v))
     return items
@@ -2131,25 +2177,25 @@ added = 0
 removed = 0
 
 for k in sorted(set(list(old_flat.keys()) + list(cur_flat.keys()))):
-    old_val = old_flat.get(k, '<MISSING>')
-    cur_val = cur_flat.get(k, '<MISSING>')
+    old_val = old_flat.get(k, "<MISSING>")
+    cur_val = cur_flat.get(k, "<MISSING>")
     if old_val != cur_val:
         if k in old_flat and k not in cur_flat:
-            print(f'  REMOVED  {k}: {old_val}')
+            print(f"  REMOVED  {k}: {old_val}")
             removed += 1
         elif k not in old_flat and k in cur_flat:
-            print(f'  ADDED    {k}: {cur_val}')
+            print(f"  ADDED    {k}: {cur_val}")
             added += 1
         else:
-            print(f'  CHANGED  {k}: {old_val} -> {cur_val}')
+            print(f"  CHANGED  {k}: {old_val} -> {cur_val}")
             changed += 1
 
 if changed == 0 and added == 0 and removed == 0:
-    print('  No changes detected.')
+    print("  No changes detected.")
 else:
-    print(f'\nSummary: {changed} changed, {added} added, {removed} removed')
-" 2>/dev/null || {
-      warn "Python3 required for diff functionality"
+    print(f"\nSummary: {changed} changed, {added} added, {removed} removed")
+' "$target" <<< "$current_json" 2>/dev/null || {
+      warn "Failed to compare snapshots"
     }
   else
     warn "Python3 required for snapshot comparison"
@@ -2303,7 +2349,7 @@ ${BOLD}Examples:${NC}
   syslens snapshot save              Take a snapshot
   syslens snapshot diff              Compare with latest
 
-${D}Report bugs and contribute at https://github.com/your-org/syslens${NC}
+${D}Report bugs and contribute at https://github.com/kalchan12/syslens${NC}
 EOF
   exit 0
 }
@@ -2513,7 +2559,7 @@ cmd_menu_snapshot() {
       b|B) return ;;
       1) cmd_snapshot_save; printf "\n  ${D}Press Enter...${NC}" && read -r ;;
       2) cmd_snapshot_list; printf "\n  ${D}Press Enter...${NC}" && read -r ;;
-      3) cmd_snapshot_diff "${args[2]:-}"; printf "\n  ${D}Press Enter...${NC}" && read -r ;;
+      3) cmd_snapshot_diff; printf "\n  ${D}Press Enter...${NC}" && read -r ;;
       *) printf "\n  ${R}Invalid.${NC} ${D}Press Enter...${NC}" && read -r ;;
     esac
   done
