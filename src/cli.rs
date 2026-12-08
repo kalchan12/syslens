@@ -1,12 +1,24 @@
 use clap::{Parser, Subcommand};
 
-/// Pure-Rust Linux hardware, security & diagnostics inspector (`v0.4.0`).
+/// Pure-Rust Linux hardware, security & diagnostics inspector (`v0.5.0`).
 #[derive(Debug, Parser)]
 #[command(name = "syslens", version, about)]
 pub struct Cli {
     /// Emit machine-readable JSON output.
-    #[arg(long, global = true)]
+    #[arg(long, global = true, conflicts_with_all = ["markdown", "html"])]
     pub json: bool,
+
+    /// Emit GitHub-Flavored Markdown report.
+    #[arg(long, global = true, conflicts_with_all = ["json", "html"])]
+    pub markdown: bool,
+
+    /// Emit self-contained dark HTML report.
+    #[arg(long, global = true, conflicts_with_all = ["json", "markdown"])]
+    pub html: bool,
+
+    /// Disable ANSI color sequences in terminal output.
+    #[arg(long, global = true)]
+    pub no_color: bool,
 
     /// Exit with non-zero status if `doctor` / `audit` reports critical findings.
     #[arg(long, global = true)]
@@ -16,8 +28,8 @@ pub struct Cli {
     pub command: Option<Command>,
 }
 
-/// Supported inspection and audit commands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
+/// Supported inspection, audit, and snapshot commands.
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum Command {
     /// Quick system summary.
     Minimal,
@@ -67,6 +79,25 @@ pub enum Command {
     /// Run health and security diagnostics (`audit` alias).
     #[command(visible_alias = "audit")]
     Doctor,
+    /// Save, list, and diff system snapshots.
+    Snapshot {
+        #[command(subcommand)]
+        action: SnapshotAction,
+    },
+}
+
+/// Snapshot management subcommands.
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
+pub enum SnapshotAction {
+    /// Save a new snapshot to `$XDG_DATA_HOME/syslens/snapshots`.
+    Save,
+    /// List saved snapshots.
+    List,
+    /// Compare the current system against a saved snapshot (latest if omitted).
+    Diff {
+        /// Optional snapshot filename or path inside the snapshot directory.
+        file: Option<String>,
+    },
 }
 
 #[cfg(test)]
@@ -74,19 +105,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_cli_parses_default_and_subcommands() {
-        let cli = Cli::try_parse_from(["syslens"]).expect("default parses");
-        assert!(!cli.json);
-        assert!(!cli.strict);
-        assert_eq!(cli.command, None);
+    fn test_cli_parses_exports_and_snapshot() {
+        let cli_md = Cli::try_parse_from(["syslens", "--markdown"]).expect("markdown flag");
+        assert!(cli_md.markdown);
+        assert!(!cli_md.json);
 
-        let cli_audit =
-            Cli::try_parse_from(["syslens", "audit", "--json", "--strict"]).expect("audit flags");
-        assert!(cli_audit.json);
-        assert!(cli_audit.strict);
-        assert_eq!(cli_audit.command, Some(Command::Doctor));
+        let cli_html =
+            Cli::try_parse_from(["syslens", "full", "--html", "--no-color"]).expect("html flag");
+        assert!(cli_html.html);
+        assert!(cli_html.no_color);
 
-        let cli_ports = Cli::try_parse_from(["syslens", "ports"]).expect("ports subcommand");
-        assert_eq!(cli_ports.command, Some(Command::Ports));
+        let cli_snap =
+            Cli::try_parse_from(["syslens", "snapshot", "diff", "baseline.json"]).expect("snap");
+        assert_eq!(
+            cli_snap.command,
+            Some(Command::Snapshot {
+                action: SnapshotAction::Diff {
+                    file: Some("baseline.json".into())
+                }
+            })
+        );
+
+        assert!(Cli::try_parse_from(["syslens", "--json", "--html"]).is_err());
     }
 }

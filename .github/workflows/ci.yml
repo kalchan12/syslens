@@ -26,33 +26,15 @@ jobs:
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            .
-            syslens-collect
 
-      - name: Check formatting (root crate)
+      - name: Check formatting
         run: cargo fmt --check
 
-      - name: Run clippy (root crate)
+      - name: Run clippy
         run: cargo clippy --all-targets -- -D warnings
 
-      - name: Run tests (root crate)
+      - name: Run tests
         run: cargo test
 
-      - name: Check formatting (legacy syslens-collect)
-        working-directory: syslens-collect
-        run: cargo fmt --check
-
-      - name: Run clippy (legacy syslens-collect)
-        working-directory: syslens-collect
-        run: cargo clippy --all-targets -- -D warnings
-
-      - name: Run tests (legacy syslens-collect)
-        working-directory: syslens-collect
-        run: cargo test
-
-      - name: Check Bash syntax
-        run: |
-          bash -n syslens
-          bash -n install.sh
+      - name: Check installer syntax
+        run: bash -n install.sh

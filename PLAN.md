@@ -120,13 +120,13 @@ syslens/
 ---
 
 ### Phase 4 — Pure-Rust Exporters & Semantic Snapshot Diff (`v0.5.0`)
-- [ ] **Terminal Renderer (`src/render/terminal.rs`):**
+- [x] **Terminal Renderer (`src/render/terminal.rs`):**
   - Clean rounded/box Unicode tables, semantic color bars, `NO_COLOR` / `--no-color` support, `minimal`, `full`, and `<section>` subcommands.
-- [ ] **Native Exporters (`src/export/`):**
+- [x] **Native Exporters (`src/export/`):**
   - `json.rs`: Clean nested `serde_json` output (replacing Python JSON reconstruction).
   - `markdown.rs`: Clean GFM tables for pasting into GitHub issues/docs.
   - `html.rs`: Self-contained dark responsive HTML report with strict `html_escape()` and unit tests against XSS payloads (`<script>`).
-- [ ] **Native Snapshot Engine (`src/snapshot.rs`):**
+- [x] **Native Snapshot Engine (`src/snapshot.rs`):**
   - `snapshot save` (`0700` dir under `$XDG_DATA_HOME/syslens/snapshots`, canonicalized path validation against traversal).
   - `snapshot list` & `snapshot diff [file]` in **pure Rust** (no `python3` required!), comparing hardware, kernel, disks, listening ports, and security findings.
 
