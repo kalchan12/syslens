@@ -1,0 +1,61 @@
+.TH SYSLENS 1 "December 2026" "syslens 1.0.0" "User Commands"
+.SH NAME
+syslens \- pure-Rust Linux hardware, security, and diagnostics inspector
+.SH SYNOPSIS
+.B syslens
+[\fIOPTIONS\fR] [\fICOMMAND\fR]
+.SH DESCRIPTION
+.B syslens
+is a single-binary Linux inspection, security auditing, and drift-tracking tool
+that reads directly from \fI/proc\fR, \fI/sys\fR, and kernel interfaces without
+requiring root privileges or external runtime dependencies.
+.SH COMMANDS
+.TP
+.B minimal
+Display a concise single-screen system overview.
+.TP
+.B full
+Display all collected hardware, OS, network, port, process, and security sections (default).
+.TP
+.B os, kernel, dmi, virt, cpu, memory, gpu, displays, audio, storage, network, ports, battery, temps, fans, usb, pci, processes, security
+Display a single subsystem section.
+.TP
+.B doctor, audit
+Run threshold and security posture checks with remediation hints.
+.TP
+.B snapshot save | list | diff [FILE]
+Save, list, or semantically diff system snapshots stored under
+\fI$XDG_DATA_HOME/syslens/snapshots\fR.
+.SH OPTIONS
+.TP
+.B \-\-json
+Emit machine-readable JSON output.
+.TP
+.B \-\-markdown
+Emit a GitHub-Flavored Markdown report (\fBminimal\fR / \fBfull\fR).
+.TP
+.B \-\-html
+Emit a self-contained dark HTML5 report (\fBminimal\fR / \fBfull\fR).
+.TP
+.B \-\-no\-color
+Disable ANSI color sequences in terminal output.
+.TP
+.B \-\-strict
+Exit with status 1 if \fBdoctor\fR / \fBaudit\fR reports critical findings.
+.TP
+.B \-h, \-\-help
+Print help information.
+.TP
+.B \-V, \-\-version
+Print version information.
+.SH ENVIRONMENT
+.TP
+.B NO_COLOR
+When set to a non-empty value, disables ANSI color output.
+.TP
+.B XDG_DATA_HOME
+Base directory for snapshots (defaults to \fI~/.local/share\fR).
+.SH FILES
+.I ~/.local/share/syslens/snapshots/
+.SH BUGS
+Report issues at https://github.com/kalchan12/syslens

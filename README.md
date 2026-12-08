@@ -1,59 +1,57 @@
 # syslens
 
-**Linux System Inspection & Diagnostics Tool**
+**Fast, Pure-Rust Linux Hardware, Security & Diagnostics Inspector (`v1.0.0`)**
 
-A fast, modular, cross-distribution system inspector. Uses a Rust binary (`syslens-rust`) to read `/proc`, `/sys`, and kernel interfaces directly — no external utilities required for the heavy collectors. Falls back to pure bash when the binary isn't available.
+`syslens` is a single-binary Linux inspection, unprivileged security auditing, drift snapshot, and reporting tool. It reads directly from `/proc`, `/sys`, and kernel `libc` interfaces—requiring zero Python runtime dependencies, zero `sudo` prompts, and zero external CLI tools for core telemetry.
+
+> Designed as the on-demand inspection and auditing companion to **WatchDogX** (which owns real-time TUI monitoring and process control).
 
 ## Features
 
 | Category | Details |
 |---|---|
-| **System** | Machine info, hostname, product, vendor, UUID |
-| **OS** | Distribution, version, desktop environment, shell, terminal |
-| **Kernel** | Release, version, modules, boot cmdline |
-| **CPU** | Model, vendor, cores, frequency, load, usage, per-core freqs |
-| **Memory** | Total, used, available, swap (with visual bar) |
-| **Storage** | Disks, partitions, filesystem usage |
-| **GPU** | Graphics devices, vendors, DRM info |
-| **Battery** | Capacity, status, technology, model, watt-hours |
-| **Fans** | RPM readings from sensors and hwmon |
-| **Temperatures** | Thermal zones, hwmon sensors |
-| **Displays** | Connected monitors, resolutions, backlight |
-| **Motherboard** | Vendor, model, version, serial |
-| **BIOS** | Vendor, version, date, UEFI/Legacy mode |
-| **Network** | Interfaces, MAC, state, speed, traffic, gateway |
-| **Audio** | Audio devices, ALSA, PulseAudio/PipeWire |
-| **USB** | Device listing |
-| **PCI** | Device tree with key device filtering |
-| **Security** | AppArmor, SELinux, UFW, Secure Boot, ASLR, ptrace |
-| **Virtualization** | Hypervisor and container detection |
-| **Uptime** | Uptime display, boot time |
-| **Processes** | Counts by state, top CPU consumers |
+| **OS & Kernel** | `/etc/os-release`, `uname`, cmdline, loaded module count, uptime, boot time |
+| **DMI / Firmware** | Machine, motherboard, BIOS/UEFI mode, devicetree fallback (unprivileged `/sys/devices/virtual/dmi/id`) |
+| **Virtualization** | KVM/QEMU, VMware, VirtualBox, Xen, Hyper-V, Docker, Podman, Kubernetes, LXC |
+| **CPU** | Model, vendor, physical/logical cores, cache, flags, per-core MHz, load average, usage % |
+| **Memory** | RAM & swap totals, available, buffers, cache, shared, usage % |
+| **GPU & Displays** | PCI display + DRM VRAM/driver, PCIe link speed/width, DRM connectors, EDID monitor name, backlight |
+| **Storage** | Physical disks, partitions, mounts, `statvfs` capacity/usage |
+| **Network & Ports** | Interfaces, MAC, operstate, speed/duplex, RX/TX counters, `/proc/net/route` gateway, `/proc/net/{tcp,tcp6,udp,udp6}` listening sockets |
+| **Audio** | PCI audio controllers, `/proc/asound/*` cards/version, optional Pulse/PipeWire counts |
+| **Power & Sensors** | Battery (`energy_*` & `charge_* * voltage_now` Wh, W), AC status, thermal zones, hwmon temps, fans |
+| **USB & PCI** | USB topology & speed Mbps, PCI tree with `pci.ids` lookup & PCIe link info |
+| **Processes** | State totals (running/sleeping/zombie/stopped) & top CPU/RSS consumers |
+| **Security & Audit** | ASLR, Yama `ptrace_scope`, AppArmor/SELinux, Secure Boot, pending reboot, failed systemd units, SSH posture, firewall state |
 
-### Special Commands
-
-- **`syslens doctor`** — Health diagnostics checking memory, CPU load, temperatures, battery, swap, disk usage, zombie processes, uptime, and ASLR
-- **`syslens watch`** — Live compact monitoring with auto-refresh
-- **`syslens snapshot save\|list\|diff`** — System state snapshots for tracking changes over time
+### Diagnostics & Snapshots
+- **`syslens doctor` / `syslens audit`** — Evaluates health thresholds and host security posture (`✓` / `⚠` / `✗`) with remediation hints, `--json`, and `--strict` (exits non-zero on critical findings).
+- **`syslens snapshot save | list | diff [file]`** — Stores private (`0700`) JSON snapshots in `$XDG_DATA_HOME/syslens/snapshots` and performs pure-Rust semantic diffing (`Added`, `Removed`, `Changed`) across hardware, kernel, storage, listening ports, and security findings.
 
 ### Export Formats
-
-- `--json` — Nested JSON
-- `--yaml` — YAML (requires PyYAML)
-- `--markdown` — Markdown report with tables
-- `--html` — Dark-themed HTML report
+- Terminal tables with rounded Unicode boxes, semantic color bars, `NO_COLOR` / `--no-color` support
+- `--json` — Strongly-typed JSON report
+- `--markdown` — GitHub-Flavored Markdown tables (`minimal` / `full`)
+- `--html` — Self-contained dark responsive HTML5 report with strict XSS escaping
 
 ## Installation
 
-### One-liner (recommended)
+### Prebuilt Binary (recommended, no root or Rust required)
 
 ```bash
 curl -sfL https://raw.githubusercontent.com/kalchan12/syslens/main/install.sh | bash
 ```
 
-Requires `git` and `cargo` to build the Rust binary. If Rust isn't available, it installs the bash script only — fully functional but slower on some collectors.
+Installs the static `musl` binary to `~/.local/bin/syslens` (verified via `SHA256SUMS.txt`).
 
-### From source
+#### Debian / Ubuntu (`.deb`) or Uninstall
+
+```bash
+curl -sfL https://raw.githubusercontent.com/kalchan12/syslens/main/install.sh | bash -s -- --deb
+curl -sfL https://raw.githubusercontent.com/kalchan12/syslens/main/install.sh | bash -s -- --uninstall
+```
+
+### From Source
 
 ```bash
 git clone https://github.com/kalchan12/syslens.git
@@ -61,60 +59,28 @@ cd syslens
 make install
 ```
 
-### Manual
-
-```bash
-git clone https://github.com/kalchan12/syslens.git
-cd syslens
-cd syslens-collect && cargo build --release && cp target/release/syslens-collect ../syslens-rust && cd ..
-sudo cp syslens syslens-rust /usr/local/bin/
-```
-
 ## Usage
 
+```text
+syslens                    Full system report (default)
+syslens minimal            Concise single-screen overview
+syslens full               All sections
+syslens <section>          Single section (os, kernel, dmi, virt, cpu, memory, gpu,
+                           displays, audio, storage, network, ports, battery,
+                           temps, fans, usb, pci, processes, security)
+syslens doctor             Health & security audit (alias: audit)
+syslens audit --strict     Non-zero exit code on critical findings
+syslens --json             JSON output (works with all subcommands)
+syslens full --markdown    GitHub-Flavored Markdown report
+syslens full --html        Self-contained dark HTML report
+syslens snapshot save      Save a system snapshot
+syslens snapshot list      List saved snapshots
+syslens snapshot diff      Compare current state with latest snapshot
 ```
-syslens                    Interactive menu
-syslens minimal            Quick system overview
-syslens full               All system information
-syslens cpu                Show a specific section
-syslens doctor             Run health diagnostics
-syslens watch 5            Live monitoring (5s interval)
-syslens --json             Full system info as JSON
-syslens snapshot save      Take a system snapshot
-syslens snapshot diff      Compare with latest snapshot
+
+## Development & Verification
+
+```bash
+make test                  # cargo fmt --check, clippy -D warnings, cargo test, bash -n install.sh
+./packaging/build-deb.sh   # Build .deb package into dist/ (requires cargo-deb)
 ```
-
-### Sections
-
-`machine` `cpu` `memory` `storage` `gpu` `battery` `fans` `temps` `displays` `motherboard` `bios` `network` `audio` `usb` `pci` `os` `kernel` `security` `virt` `uptime` `processes`
-
-## How it works
-
-Two components working together:
-
-- **`syslens-rust`** — reads system data directly from `/proc`, `/sys`, and kernel interfaces. Zero external crate dependencies (only `libc` for `statvfs`). Collects:
-  - CPU usage (30ms sampling vs 300ms in bash)
-  - Processes via `/proc/[0-9]*/stat` (no `ps` subprocess)
-  - Storage via `/sys/block/*` + `statvfs` (no `lsblk`/`df`)
-  - Temperature zones and hwmon sensors (no `sensors`)
-  - Fan RPM from hwmon sysfs
-  - USB devices from `/sys/bus/usb/devices` (no `lsusb`)
-  - PCI devices with vendor/device name lookup from `pci.ids` (no `lspci`)
-  - `all` subcommand runs every collector in a single invocation
-
-- **`syslens`** — bash script handling orchestration, display rendering (Unicode box drawing, ANSI colors), interactive menus, export formats, health diagnostics, and system snapshots. When `syslens-rust` is found, it delegates collection to the binary. Otherwise, every collector falls back to pure bash reading `/proc` and `/sys` directly or (as last resort) calling external utilities.
-
-## Requirements
-
-- `/proc` and `/sys` (kernel interfaces, always available on Linux)
-- `cargo` (only to build the Rust binary — optional)
-- `python3` (only for structured export — optional, falls back to manual JSON)
-
-The Rust binary replaces `lspci`, `lsusb`, `lsblk`, `df`, `ps`, `lscpu`, `sensors`, and `bc` — none of these are needed at runtime when `syslens-rust` is installed.
-
-## Design
-
-- **Independent collectors** — each system aspect collects into a flat key-value store; renderers and exporters only read from the store
-- **Separate rendering** — terminal output, JSON, YAML, Markdown, and HTML are independent modules layered on the same data
-- **Graceful degradation** — missing permissions, hardware, or the Rust binary never crashes; falls back through bash to direct sysfs reads to external commands
-- **Cross-distribution** — no distribution-specific assumptions; avoids package-manager dependencies

@@ -135,10 +135,10 @@ syslens/
 ---
 
 ### Phase 5 — Packaging, Prebuilt Installer & `v1.0.0` Release
-- [ ] **Add Debian Packaging & Assets:** `[package.metadata.deb]`, `packaging/syslens.1` man page, `packaging/build-deb.sh`.
-- [ ] **Add GitHub Release Workflow (`.github/workflows/release.yml`):** Build `syslens_<ver>_amd64.deb`, static `x86_64-unknown-linux-musl` `.tar.gz`, and `SHA256SUMS.txt` on `v*` tags.
-- [ ] **Rewrite `install.sh`:** Download verified prebuilt `.tar.gz` to `~/.local/bin/syslens` (no root/Rust required) or `.deb` via `--deb` + `--uninstall`.
-- [ ] **Final Verification & Docs:** Update `README.md`, `ARCHITECTURE.md`, `SECURITY.md`, `STATE.md`, cut `v1.0.0` release.
+- [x] **Add Debian Packaging & Assets:** `[package.metadata.deb]`, `packaging/syslens.1` man page, `packaging/build-deb.sh`.
+- [x] **Add GitHub Release Workflow (`.github/workflows/release.yml`):** Build `syslens_<ver>_amd64.deb`, static `x86_64-unknown-linux-musl` `.tar.gz`, and `SHA256SUMS.txt` on `v*` tags.
+- [x] **Rewrite `install.sh`:** Download verified prebuilt `.tar.gz` to `~/.local/bin/syslens` (no root/Rust required) or `.deb` via `--deb` + `--uninstall`.
+- [x] **Final Verification & Docs:** Update `README.md`, `ARCHITECTURE.md`, `SECURITY.md`, `STATE.md`, cut `v1.0.0` release.
 
 ---
 
