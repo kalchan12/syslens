@@ -14,12 +14,14 @@ pub struct SystemReport {
     pub audio: AudioReport,
     pub storage: StorageReport,
     pub network: NetworkReport,
+    pub ports: Vec<ListeningPort>,
     pub power: PowerReport,
     pub temps: TempsReport,
     pub fans: Vec<FanSensor>,
     pub usb: Vec<UsbDevice>,
     pub pci: Vec<PciDevice>,
     pub processes: ProcessSummary,
+    pub security: SecurityReport,
 }
 
 /// Operating system identification and runtime environment.
@@ -353,4 +355,97 @@ pub struct TopMemProcess {
     pub pid: u32,
     pub rss_kb: u64,
     pub command: String,
+}
+
+/// Transport protocol for a listening socket.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PortProtocol {
+    #[default]
+    Tcp,
+    Tcp6,
+    Udp,
+    Udp6,
+}
+
+/// Local bind scope for a listening socket.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PortExposure {
+    #[default]
+    Loopback,
+    Wildcard,
+    Address,
+}
+
+/// Listening TCP/UDP socket parsed natively from `/proc/net/*`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListeningPort {
+    pub protocol: PortProtocol,
+    pub local_addr: String,
+    pub port: u16,
+    pub exposure: PortExposure,
+    pub uid: u32,
+    pub inode: u64,
+}
+
+/// Readable OpenSSH daemon posture summary.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshPosture {
+    pub config_readable: bool,
+    pub port: Option<u16>,
+    pub permit_root_login: Option<String>,
+    pub password_authentication: Option<String>,
+    pub pubkey_authentication: Option<String>,
+}
+
+/// Firewall presence and unprivileged state.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FirewallStatus {
+    pub backend: Option<String>,
+    pub state: String,
+}
+
+/// Host security and hardening posture collected without root privileges.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityReport {
+    pub aslr_level: Option<u8>,
+    pub aslr: String,
+    pub ptrace_scope: Option<u8>,
+    pub apparmor_enabled: bool,
+    pub apparmor_profiles: Option<usize>,
+    pub selinux: String,
+    pub secure_boot: String,
+    pub reboot_required: bool,
+    pub failed_systemd_units: Option<Vec<String>>,
+    pub ssh: SshPosture,
+    pub firewall: FirewallStatus,
+}
+
+/// Severity level for `doctor` / `audit` findings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    #[default]
+    Ok,
+    Warn,
+    Critical,
+}
+
+/// Individual health or security audit finding.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditFinding {
+    pub check: String,
+    pub severity: Severity,
+    pub message: String,
+    pub remediation: Option<String>,
+}
+
+/// Unified `syslens doctor` / `syslens audit` report.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditReport {
+    pub findings: Vec<AuditFinding>,
+    pub ok_count: usize,
+    pub warn_count: usize,
+    pub critical_count: usize,
 }

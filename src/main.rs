@@ -1,8 +1,10 @@
 use clap::Parser;
 use serde::Serialize;
 
+use syslens::audit;
 use syslens::cli::{Cli, Command};
 use syslens::collectors;
+use syslens::model::Severity;
 
 fn print_json<T: Serialize>(value: &T) -> Result<(), String> {
     let out = serde_json::to_string_pretty(value)
@@ -11,7 +13,7 @@ fn print_json<T: Serialize>(value: &T) -> Result<(), String> {
     Ok(())
 }
 
-fn run(cli: Cli) -> Result<(), String> {
+fn run(cli: Cli) -> Result<i32, String> {
     let cmd = cli.command.unwrap_or(Command::Full);
 
     match cmd {
@@ -24,7 +26,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 print_json(&report)?;
             } else {
                 println!(
-                    "syslens v{} — {} | Kernel {} | CPU: {}% | Mem: {} | Disks: {} | Net: {} | PCI: {} | Procs: {}",
+                    "syslens v{} — {} | Kernel {} | CPU: {}% | Mem: {} | Disks: {} | Ports: {} | Procs: {}",
                     env!("CARGO_PKG_VERSION"),
                     report.os.pretty_name.as_deref().unwrap_or(&report.os.hostname),
                     report.kernel.release,
@@ -34,8 +36,7 @@ fn run(cli: Cli) -> Result<(), String> {
                         .map_or_else(|| "?".to_string(), |u| u.to_string()),
                     report.memory.human,
                     report.storage.disks.len(),
-                    report.network.interfaces.len(),
-                    report.pci.len(),
+                    report.ports.len(),
                     report.processes.total,
                 );
             }
@@ -220,6 +221,19 @@ fn run(cli: Cli) -> Result<(), String> {
                 }
             }
         }
+        Command::Ports => {
+            let ports = collectors::ports::collect()?;
+            if cli.json {
+                print_json(&ports)?;
+            } else {
+                for p in &ports {
+                    println!(
+                        "{:?} {}:{} ({:?}, uid={})",
+                        p.protocol, p.local_addr, p.port, p.exposure, p.uid
+                    );
+                }
+            }
+        }
         Command::Battery => {
             let power = collectors::battery::collect()?;
             if cli.json {
@@ -307,15 +321,67 @@ fn run(cli: Cli) -> Result<(), String> {
                 }
             }
         }
+        Command::Security => {
+            let sec = collectors::security::collect()?;
+            if cli.json {
+                print_json(&sec)?;
+            } else {
+                println!(
+                    "Security: ASLR={} | AppArmor={} | SELinux={} | SecureBoot={} | Reboot={}",
+                    sec.aslr,
+                    sec.apparmor_enabled,
+                    sec.selinux,
+                    sec.secure_boot,
+                    sec.reboot_required
+                );
+            }
+        }
+        Command::Doctor => {
+            let (report, warnings) = collectors::collect_all(false);
+            for w in &warnings {
+                eprintln!("syslens warning: {w}");
+            }
+            let audit_report = audit::evaluate(&report);
+            if cli.json {
+                print_json(&audit_report)?;
+            } else {
+                println!(
+                    "syslens Health & Security Audit v{}",
+                    env!("CARGO_PKG_VERSION")
+                );
+                for f in &audit_report.findings {
+                    let icon = match f.severity {
+                        Severity::Ok => "✓",
+                        Severity::Warn => "⚠",
+                        Severity::Critical => "✗",
+                    };
+                    println!("{icon} [{}] {}", f.check, f.message);
+                    if let Some(rem) = &f.remediation {
+                        println!("    -> {rem}");
+                    }
+                }
+                println!(
+                    "Summary: {} ok, {} warning(s), {} critical",
+                    audit_report.ok_count, audit_report.warn_count, audit_report.critical_count
+                );
+            }
+            if cli.strict && audit_report.critical_count > 0 {
+                return Ok(1);
+            }
+        }
     }
 
-    Ok(())
+    Ok(0)
 }
 
 fn main() {
     let cli = Cli::parse();
-    if let Err(e) = run(cli) {
-        eprintln!("Error: {e}");
-        std::process::exit(1);
+    match run(cli) {
+        Ok(code) if code != 0 => std::process::exit(code),
+        Ok(_) => {}
+        Err(e) => {
+            eprintln!("Error: {e}");
+            std::process::exit(1);
+        }
     }
 }

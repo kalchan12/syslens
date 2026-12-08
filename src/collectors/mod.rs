@@ -9,7 +9,9 @@ pub mod memory;
 pub mod network;
 pub mod os_kernel;
 pub mod pci;
+pub mod ports;
 pub mod process;
+pub mod security;
 pub mod storage;
 pub mod temps;
 pub mod usb;
@@ -89,6 +91,11 @@ pub fn collect_all(include_cpu_usage: bool) -> (SystemReport, Vec<String>) {
         Err(e) => warnings.push(format!("network: {e}")),
     }
 
+    match ports::collect() {
+        Ok(ports) => report.ports = ports,
+        Err(e) => warnings.push(format!("ports: {e}")),
+    }
+
     match battery::collect() {
         Ok(power) => report.power = power,
         Err(e) => warnings.push(format!("power: {e}")),
@@ -112,6 +119,11 @@ pub fn collect_all(include_cpu_usage: bool) -> (SystemReport, Vec<String>) {
     match process::collect() {
         Ok(processes) => report.processes = processes,
         Err(e) => warnings.push(format!("process: {e}")),
+    }
+
+    match security::collect() {
+        Ok(security) => report.security = security,
+        Err(e) => warnings.push(format!("security: {e}")),
     }
 
     if let Some(sample1) = cpu_sample1 {

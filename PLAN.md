@@ -109,8 +109,8 @@ syslens/
 ---
 
 ### Phase 3 — Security Audit, Listening Ports & Enhanced `doctor` (`v0.4.0`)
-- [ ] **Add `ports.rs` (`/proc/net/tcp`, `/proc/net/tcp6`, `/proc/net/udp`):** Parse listening sockets and local bind addresses (`0.0.0.0` vs `127.0.0.1`) natively in Rust.
-- [ ] **Expand `security.rs` & `audit.rs`:**
+- [x] **Add `ports.rs` (`/proc/net/tcp`, `/proc/net/tcp6`, `/proc/net/udp`):** Parse listening sockets and local bind addresses (`0.0.0.0` vs `127.0.0.1`) natively in Rust.
+- [x] **Expand `security.rs` & `audit.rs`:**
   - ASLR (`/proc/sys/kernel/randomize_va_space`), Yama `ptrace_scope`, AppArmor/SELinux state, Secure Boot EFI var, `/var/run/reboot-required`.
   - Unprivileged SSH config posture summary & firewall status (`ufw` / `nftables` presence).
   - Unified `syslens doctor` (and `syslens audit` alias) with structured `AuditFinding { check, severity, message, remediation }` and `--json` + `--strict` (non-zero exit code on critical findings).
