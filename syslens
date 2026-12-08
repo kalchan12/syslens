@@ -234,8 +234,8 @@ collect_machine() {
     store "machine.family" "$(safe_read_line /sys/devices/virtual/dmi/id/product_family)"
     store "machine.uuid" "$(safe_read_line /sys/devices/virtual/dmi/id/product_uuid)"
   elif has_cmd dmidecode; then
-    store "machine.product" "$(sudo dmidecode -s system-product-name 2>/dev/null || echo "unknown")"
-    store "machine.vendor" "$(sudo dmidecode -s system-manufacturer 2>/dev/null || echo "unknown")"
+    store "machine.product" "$(sudo -n dmidecode -s system-product-name 2>/dev/null || echo "unknown")"
+    store "machine.vendor" "$(sudo -n dmidecode -s system-manufacturer 2>/dev/null || echo "unknown")"
   fi
   if [[ -f /sys/firmware/devicetree/base/model ]] && [[ -r /sys/firmware/devicetree/base/model ]]; then
     store "machine.dt_model" "$(< /sys/firmware/devicetree/base/model tr -d '\0')"
@@ -655,10 +655,10 @@ collect_motherboard() {
     store "board.serial" "$(safe_read_line /sys/devices/virtual/dmi/id/board_serial)"
     store "board.asset_tag" "$(safe_read_line /sys/devices/virtual/dmi/id/board_asset_tag)"
   elif has_cmd dmidecode; then
-    store "board.vendor" "$(sudo dmidecode -s baseboard-manufacturer 2>/dev/null || echo "unknown")"
-    store "board.name" "$(sudo dmidecode -s baseboard-product-name 2>/dev/null || echo "unknown")"
-    store "board.version" "$(sudo dmidecode -s baseboard-version 2>/dev/null || echo "unknown")"
-    store "board.serial" "$(sudo dmidecode -s baseboard-serial-number 2>/dev/null || echo "unknown")"
+    store "board.vendor" "$(sudo -n dmidecode -s baseboard-manufacturer 2>/dev/null || echo "unknown")"
+    store "board.name" "$(sudo -n dmidecode -s baseboard-product-name 2>/dev/null || echo "unknown")"
+    store "board.version" "$(sudo -n dmidecode -s baseboard-version 2>/dev/null || echo "unknown")"
+    store "board.serial" "$(sudo -n dmidecode -s baseboard-serial-number 2>/dev/null || echo "unknown")"
   fi
 }
 
@@ -671,9 +671,9 @@ collect_bios() {
     store "bios.release" "$(safe_read_line /sys/devices/virtual/dmi/id/bios_release)"
     store "bios.ec_firmware" "$(safe_read_line /sys/devices/virtual/dmi/id/ec_firmware_release)"
   elif has_cmd dmidecode; then
-    store "bios.vendor" "$(sudo dmidecode -s bios-vendor 2>/dev/null || echo "unknown")"
-    store "bios.version" "$(sudo dmidecode -s bios-version 2>/dev/null || echo "unknown")"
-    store "bios.date" "$(sudo dmidecode -s bios-release-date 2>/dev/null || echo "unknown")"
+    store "bios.vendor" "$(sudo -n dmidecode -s bios-vendor 2>/dev/null || echo "unknown")"
+    store "bios.version" "$(sudo -n dmidecode -s bios-version 2>/dev/null || echo "unknown")"
+    store "bios.date" "$(sudo -n dmidecode -s bios-release-date 2>/dev/null || echo "unknown")"
   fi
 
   # UEFI detection

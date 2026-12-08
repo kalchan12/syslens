@@ -1,33 +1,35 @@
 # syslens — Architecture Specification
 
-## 1. System Overview & Data Flow
+## 1. Architectural Direction (`v0.1.0` → `v1.0.0`)
 
-`syslens` implements a decoupled pipeline separating data acquisition from formatting and presentation.
+`syslens` separates **data acquisition** from **auditing, snapshot diffing, and presentation**:
+- **Current Baseline (`v0.1.x`):** A hybrid pipeline combining the `syslens-collect` (`syslens-rust`) native binary with the legacy `syslens` Bash wrapper.
+- **Target Reboot (`v0.2.0` → `v1.0.0`, see [PLAN.md](PLAN.md)):** A single, pure-Rust binary (`syslens`) with strongly typed `SystemReport` structs, zero Bash/Python runtime dependencies, and clean separation from **WatchDogX** (which owns real-time TUI monitoring and process management).
+- **Retired Capabilities:** Live `watch` polling loops and `--yaml` (`PyYAML`) export are retired in favor of on-demand inspection, auditing, snapshots, and native Terminal / JSON / Markdown / HTML outputs.
 
 ```mermaid
 flowchart TD
     subgraph Data Sources
-        P["/proc filesystem<br/>(stat, meminfo, uptime, cpuinfo)"]
-        S["/sys filesystem<br/>(devices, block, class, bus)"]
-        V["Kernel libc calls<br/>(statvfs)"]
-        U["Userland fallbacks<br/>(lspci, lsusb, lsblk, sensors)"]
+        P["/proc filesystem<br/>(stat, meminfo, uptime, cpuinfo, net/*)"]
+        S["/sys filesystem<br/>(devices, block, class, bus, dmi)"]
+        V["Kernel libc calls<br/>(statvfs, uname)"]
+        U["Unprivileged fallbacks<br/>(lspci, lsusb, non-interactive checks)"]
     end
 
     subgraph Collection Layer
-        RUST["syslens-rust (Native Collector)<br/>subcommands: all, cpu-usage, temps,<br/>fans, storage, usb, pci, processes"]
-        BASH_COL["syslens (Bash Fallback Collectors)<br/>collect_cpu, collect_memory, collect_storage,<br/>collect_gpu, collect_battery, etc."]
+        RUST["Rust Collectors<br/>(v0.1.x: syslens-collect; v0.2+: src/collectors/)"]
+        BASH_COL["Legacy Bash Collectors (v0.1.x only)<br/>(phased out in Phases 2-4)"]
     end
 
-    subgraph In-Memory Data Store
-        STORE["Associative Array: SYS<br/>Flat dotted keys e.g.<br/>cpu.model, storage.0.size, net.0.rx_bytes"]
+    subgraph Data Model
+        STORE["v0.1.x: SYS associative array (dotted keys)<br/>v0.2+: Typed SystemReport structs"]
     end
 
     subgraph Presentation & Export Layer
-        TUI["Terminal Renderers<br/>(render_minimal, render_all, render_*)"]
-        DOC["Doctor Engine<br/>(cmd_doctor: threshold health checks)"]
-        WATCH["Live Watch Loop<br/>(cmd_watch)"]
-        EXP["Export Engines<br/>(JSON, YAML, Markdown, HTML)"]
-        SNAP["Snapshot Engine<br/>(save, list, diff)"]
+        TUI["Terminal Renderer<br/>(minimal, full, sections)"]
+        DOC["Doctor / Audit Engine<br/>(health thresholds & security posture)"]
+        EXP["Export Engines<br/>(JSON, Markdown, HTML)"]
+        SNAP["Snapshot Engine<br/>(save, list, semantic diff)"]
     end
 
     P --> RUST
@@ -38,87 +40,96 @@ flowchart TD
     S -.-> BASH_COL
     U -.-> BASH_COL
 
-    RUST -->|key=value stream stdout| STORE
-    BASH_COL -->|store key value| STORE
+    RUST --> STORE
+    BASH_COL -.-> STORE
 
     STORE --> TUI
     STORE --> DOC
-    STORE --> WATCH
     STORE --> EXP
     STORE --> SNAP
 ```
 
 ---
 
-## 2. In-Memory Store & The Collector Contract
+## 2. Transitional Data Contract (`v0.1.x`)
 
-The core architectural invariant is the **Data Store**:
-- Implemented as a flat Bash associative array `declare -A SYS=()`.
-- Access is abstracted through `store "$key" "$value"` and `get "$key"`.
-- All keys follow a standardized dotted naming convention:
-  - Primitive fields: `<subsystem>.<property>` (e.g., `os.pretty_name`, `cpu.logical`).
-  - Indexed lists: `<subsystem>.<index>.<property>` (e.g., `storage.0.name`, `pci.1.slot`).
-  - List sizes: `<subsystem>.count` (e.g., `storage.count`, `net.count`).
+Until Phase 4 retires the Bash wrapper, the active `v0.1.x` runtime uses a flat Bash associative array `declare -A SYS=()` populated via `store "$key" "$value"` and read via `get "$key"`.
 
-### Subprocess IPC Protocol
-When `syslens` delegates collection to `syslens-rust`:
-1. It executes `$rust_bin <subcommand>` (or `$rust_bin all`).
-2. The binary writes directly to `stdout` in line-delimited key-value format:
+Keys follow a dotted naming convention:
+- Primitive fields: `<subsystem>.<property>` (e.g., `os.pretty_name`, `cpu.logical`).
+- Indexed lists: `<subsystem>.<index>.<property>` (e.g., `storage.0.name`, `pci.1.slot`).
+- List sizes: `<subsystem>.count` (e.g., `storage.count`, `net.count`).
+
+### Subprocess IPC Protocol (`v0.1.x`)
+1. `syslens` executes `$rust_bin <subcommand>` (or `$rust_bin all`).
+2. `syslens-rust` writes line-delimited `key=value` pairs to `stdout`:
    ```text
    cpu.usage_percent=12
    storage.0.name=sda
    storage.0.size=931.51G
    storage.count=1
    ```
-3. Bash streams stdout using process substitution without temp files:
-   ```bash
-   while IFS='=' read -r key val; do
-     [[ -n "$key" ]] && store "$key" "$val"
-   done < <("$rust_bin" "$subcmd" 2>/dev/null)
-   ```
+3. Bash reads `stdout` via process substitution without temporary files.
+
+In Phase 1 (`v0.2.0`), the Rust crate moves to the repo root with a strongly typed `SystemReport` model (`serde::Serialize` / `Deserialize`), eliminating stringly-typed `key=value` IPC once the Bash wrapper is retired in Phase 4.
 
 ---
 
 ## 3. Collector Layer Design
 
-### Fast-Path Native Binary (`syslens-rust`)
-Written in Rust with zero runtime dependencies beyond `libc`:
-- **`all` Subcommand**: Single process spawn that sequentially gathers `storage`, `temps`, `fans`, `usb`, `pci`, and `process` in <25ms.
-- **`cpu-usage`**: Reads `/proc/stat`, sleeps 30ms (compared to Bash's 300ms), reads `/proc/stat` again, computing delta usage with minimal latency.
-- **`storage`**: Reads `/sys/block/*` for physical drives and partitions; matches mount points from `/proc/mounts`; calls `libc::statvfs` directly to obtain total, free, and available block statistics.
-- **`temps` & `fans`**: Traverses `/sys/class/thermal/thermal_zone*` and `/sys/class/hwmon/hwmon*` sysfs trees.
-- **`usb`**: Reads sysfs USB topology under `/sys/bus/usb/devices/` (retrieving vendor, product IDs, manufacturer, and device string).
-- **`pci`**: Traverses `/sys/bus/pci/devices/`, parses PCI class and vendor/device IDs, and matches against system `pci.ids` databases.
-- **`process`**: Scans `/proc/[0-9]*/stat`, `/proc/[0-9]*/status`, and `/proc/[0-9]*/cmdline` to compute state counts, memory RSS, and active CPU consumption without running `ps` or spawning subshells.
+### Native Rust Collectors (`syslens-collect` → `src/collectors/`)
+Written in Rust with minimal dependencies (`libc` in `v0.1.x`; adding only `clap`, `serde`, `serde_json` in `v0.2.0+`):
+- **`all` Subcommand (`v0.1.x`):** Single process spawn gathering `storage`, `temps`, `fans`, `usb`, `pci`, and `processes`.
+- **`cpu-usage`:** Reads `/proc/stat`, samples over a brief delta window, and computes CPU utilization with saturating math against counter underflow.
+- **`storage`:** Reads `/sys/block/*` for drives and partitions, matches mount points from `/proc/mounts`, and calls `libc::statvfs` for filesystem capacity/usage.
+- **`temps` & `fans`:** Traverses `/sys/class/thermal/thermal_zone*` and `/sys/class/hwmon/hwmon*`.
+- **`usb` & `pci`:** Reads `/sys/bus/usb/devices/` and `/sys/bus/pci/devices/`, resolving PCI IDs against standard distro `pci.ids` paths.
+- **`processes`:** Scans `/proc/[0-9]*/{stat,status,cmdline}` for state counts (total, running, zombie) and top CPU/RSS consumers without spawning `ps`.
+- **Target `sysfs.rs` Pattern:** Collectors accept `&Path` sysfs/procfs root arguments so all parsers are covered by deterministic unit tests using synthetic temp directories.
 
-### Fallback Path (Pure Bash)
-When `syslens-rust` is missing or fails:
-- Direct reads from `/sys` and `/proc` using Bash builtins (`safe_read`, `safe_read_line`).
-- When hardware access requires root (e.g. DMI tables), queries `dmidecode` via sudo only if available.
-- Where kernel tables are not easily parsed, gracefully falls back to installed utilities (`ip`, `xrandr`, `sensors`, `lsblk`, `lspci`, `lsusb`, `ps`).
+### Transitional Bash Path (`v0.1.x`)
+When `syslens-rust` is unavailable or for sections not yet ported (DMI, memory, battery, GPU, displays, audio, OS/kernel, network, virtualization—scheduled for Phase 2):
+- Reads `/sys` and `/proc` via Bash builtins (`safe_read`, `safe_read_line`).
+- Never triggers interactive `sudo` prompts: reads `/sys/devices/virtual/dmi/id/*` directly and uses non-interactive `sudo -n dmidecode` only if available without password prompts.
+- Falls back to standard utilities (`ip`, `xrandr`, `sensors`, `lsblk`, `lspci`, `lsusb`, `ps`) only when kernel interfaces are not yet parsed in Rust.
 
 ---
 
-## 4. Rendering and Presentation Pipeline
+## 4. Target Pure-Rust Architecture (`v1.0.0`)
 
-1. **Terminal Rendering**:
-   - ANSI color formatting enabled when stdout is a TTY and `NO_COLOR` is unset.
-   - Unicode box-drawing characters for structured tabular sections.
-   - Dynamic proportional usage bars (`usage_bar <percent> <color> <width>`).
-   - Colorized thresholds for temperatures (Green <60°C, Yellow 60-79°C, Red >=80°C) and memory/disk utilization.
+```text
+syslens/
+├── Cargo.toml                 # Lean deps: libc, clap, serde, serde_json
+├── Cargo.lock                 # Tracked for reproducible builds
+├── install.sh                 # Prebuilt binary (~/.local/bin) + --deb installer
+├── packaging/                 # syslens.1 man page, build-deb.sh
+├── .github/workflows/         # ci.yml + release.yml
+└── src/
+    ├── main.rs                # clap CLI entrypoint & subcommand dispatch
+    ├── lib.rs                 # Library crate root for integration tests
+    ├── cli.rs                 # Subcommands: minimal, full, <section>, doctor/audit, snapshot
+    ├── model.rs               # Strongly-typed SystemReport structs
+    ├── sysfs.rs               # Safe read_trimmed, read_u64, synthetic test root helpers
+    ├── collectors/            # cpu, memory, storage, gpu, pci, usb, battery, fans, temps,
+    │                          # network, displays, audio, dmi, os_kernel, virt, security, ports
+    ├── audit.rs               # Doctor / security audit rules & severity scoring
+    ├── snapshot.rs            # Save/list/semantic-diff under $XDG_DATA_HOME/syslens/snapshots
+    ├── export/                # json.rs, markdown.rs, html.rs (strictly HTML-escaped)
+    └── render/                # terminal.rs (Unicode tables, bars, NO_COLOR support)
+```
 
-2. **Diagnostics Engine (`cmd_doctor`)**:
-   - Compares system telemetry against operational thresholds:
-     - Memory / Swap utilization >75% (warning), >90% (critical).
-     - Per-core CPU load average exceeding core capacity.
-     - Thermal limits above 60°C / 80°C.
-     - Filesystem capacity >75% / >90%.
-     - Battery health and low capacity alert (<20%).
-     - Zombie processes count >0.
-     - Security controls (ASLR disabled, Yama ptrace unrestricted).
+---
 
-3. **Structured Exporters**:
-   - **JSON**: Python-driven dictionary reconstruction from dotted keys, with a pure-bash string escaping fallback.
-   - **YAML**: Clean serialized format via PyYAML.
-   - **Markdown**: Formatted GitHub-style tables and summary blocks.
-   - **HTML**: Self-contained dark-themed responsive dashboard.
+## 5. Rendering, Auditing & Export Pipeline
+
+1. **Terminal Rendering:**
+   - ANSI colors enabled when stdout is a TTY and `NO_COLOR` / `--no-color` is inactive.
+   - Unicode box-drawing tables, proportional usage bars, and colorized thresholds (Green `<60°C`, Yellow `60–79°C`, Red `>=80°C`).
+2. **Diagnostics & Security Audit (`doctor` / `audit`):**
+   - Evaluates memory/swap pressure (`>75%` warning, `>90%` critical), CPU load vs core count, thermal thresholds, filesystem capacity, battery health/charge, zombie processes, and unprivileged security posture (ASLR, Yama `ptrace_scope`, AppArmor/SELinux, Secure Boot, `/var/run/reboot-required`, listening `/proc/net/*` ports, SSH/firewall checks in Phase 3).
+3. **Structured Exporters:**
+   - **JSON:** Clean nested JSON output (`serde_json` in target Rust; `v0.1.x` uses `python3`/Bash fallback).
+   - **Markdown:** GitHub-flavored Markdown tables and summary blocks.
+   - **HTML:** Self-contained dark responsive report with strict HTML escaping against XSS.
+4. **Snapshot Engine (`snapshot save | list | diff`):**
+   - Stores snapshots in `0700` directories under `$XDG_DATA_HOME/syslens/snapshots` with path validation against traversal, comparing hardware, kernel, storage, ports, and security drift.

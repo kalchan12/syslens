@@ -217,10 +217,7 @@ impl PciDb {
     }
 
     fn lookup(&self, vendor_id: u16, device_id: u16) -> (Option<&str>, Option<&str>) {
-        let vname = self
-            .vendors
-            .get(&vendor_id)
-            .map(|(name, _)| name.as_str());
+        let vname = self.vendors.get(&vendor_id).map(|(name, _)| name.as_str());
         let dname = self
             .vendors
             .get(&vendor_id)
@@ -254,9 +251,7 @@ pub fn collect() -> Result<(), String> {
         let dev_path = pci_dir.join(dev_name);
 
         // Format: "0000:00:01.0" -> "00:01.0" (strip domain prefix)
-        let slot = dev_name
-            .strip_prefix("0000:")
-            .unwrap_or(dev_name);
+        let slot = dev_name.strip_prefix("0000:").unwrap_or(dev_name);
 
         let vendor_str = read_line(&dev_path.join("vendor"));
         let device_str = read_line(&dev_path.join("device"));
@@ -321,7 +316,9 @@ mod tests {
 10de  NVIDIA Corporation
 	2504  GA106 [GeForce RTX 3060 Lite Hash Rate]
 "#;
-        let mut db = PciDb { vendors: HashMap::new() };
+        let mut db = PciDb {
+            vendors: HashMap::new(),
+        };
         db.parse(mock_pci_ids);
 
         let (vn, dn) = db.lookup(0x8086, 0x1234);

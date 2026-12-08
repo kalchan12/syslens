@@ -23,7 +23,9 @@ fn main() {
         "help" => {
             eprintln!("Usage: syslens-collect <command>");
             eprintln!("Commands:");
-            eprintln!("  all          All static collectors (storage, temps, fans, usb, pci, processes)");
+            eprintln!(
+                "  all          All static collectors (storage, temps, fans, usb, pci, processes)"
+            );
             eprintln!("  cpu-usage    CPU usage percentage (sampling, not in 'all')");
             eprintln!("  temps        Temperature sensors");
             eprintln!("  processes    Process counts and top consumers");

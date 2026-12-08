@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust-and-bash:
+    name: Rust & Bash Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: syslens-collect
+
+      - name: Check formatting
+        working-directory: syslens-collect
+        run: cargo fmt --check
+
+      - name: Run clippy
+        working-directory: syslens-collect
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run tests
+        working-directory: syslens-collect
+        run: cargo test
+
+      - name: Check Bash syntax
+        run: |
+          bash -n syslens
+          bash -n install.sh

@@ -86,7 +86,10 @@ pub fn collect() -> Result<(), String> {
                         continue;
                     }
 
-                    let fname = input_path.file_name().and_then(|s| s.to_str()).unwrap_or("temp");
+                    let fname = input_path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("temp");
                     let stem = fname.strip_suffix("_input").unwrap_or(fname);
                     let key = format!("temp.hwmon.{hw_name}.{stem}");
                     let celsius = millideg_to_celsius(temp_val);

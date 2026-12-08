@@ -83,7 +83,11 @@ fn read_cmdline(path: &Path) -> String {
 
 fn read_uptime() -> f64 {
     let content = read_line(Path::new("/proc/uptime"));
-    content.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0.0)
+    content
+        .split_whitespace()
+        .next()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0.0)
 }
 
 fn read_total_memory_kb() -> u64 {
@@ -117,7 +121,10 @@ pub fn collect() -> Result<(), String> {
     let mut processes: Vec<ProcInfo> = Vec::new();
 
     for proc_path in entries {
-        let pid_str = proc_path.file_name().and_then(|n| n.to_str()).unwrap_or("0");
+        let pid_str = proc_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("0");
         let pid: u32 = pid_str.parse().unwrap_or(0);
         if pid == 0 {
             continue;
@@ -211,7 +218,7 @@ pub fn collect() -> Result<(), String> {
 
     // Top by RSS
     let mut by_rss: Vec<&ProcInfo> = processes.iter().filter(|p| p.vm_rss > 0).collect();
-    by_rss.sort_by(|a, b| b.vm_rss.cmp(&a.vm_rss));
+    by_rss.sort_by_key(|a| std::cmp::Reverse(a.vm_rss));
     let top_rss_count = by_rss.len().min(10);
     println!("process.topmem_count={top_rss_count}");
     for (i, p) in by_rss.iter().enumerate().take(top_rss_count) {
@@ -229,7 +236,8 @@ mod tests {
 
     #[test]
     fn test_parse_stat_str() {
-        let content = "1234 (bash) S 100 1234 100 0 -1 4194304 123 0 0 0 10 20 0 0 20 0 1 0 5000 12345 100";
+        let content =
+            "1234 (bash) S 100 1234 100 0 -1 4194304 123 0 0 0 10 20 0 0 20 0 1 0 5000 12345 100";
         let res = parse_stat_str(content);
         assert!(res.is_some());
         let (pid, comm, state, utime, stime, starttime) = res.unwrap();
