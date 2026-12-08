@@ -1,4 +1,5 @@
 syslens-rust
+/target/
 syslens-collect/target/
 /dist/
 *.deb

@@ -79,13 +79,13 @@ syslens/
 ---
 
 ### Phase 1 — Pure-Rust Core Model & Workspace Consolidation (`v0.2.0`)
-- [ ] **Promote Rust crate to repo root (`Cargo.toml`, `src/lib.rs`, `src/main.rs`):**
+- [x] **Promote Rust crate to repo root (`Cargo.toml`, `src/lib.rs`, `src/main.rs`):**
   - Keep dependencies minimal (`libc`, `clap`, `serde`, `serde_json`).
   - Define strongly typed `SystemReport` (`#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]`) replacing the flat `key=value` schema internally.
-- [ ] **Port existing `syslens-collect` modules into `src/collectors/`:**
+- [x] **Port existing `syslens-collect` modules into `src/collectors/`:**
   - `cpu.rs`, `storage.rs`, `temps.rs`, `fans.rs`, `usb.rs`, `pci.rs`, `process.rs` (summary counts + top N only, no continuous loop).
   - Refactor all sysfs/procfs readers to accept `&Path` roots so every collector has deterministic unit tests using mock temp directories.
-- [ ] **Add `sysfs.rs` shared helpers** (`read_trimmed`, `read_u64`, `format_bytes`, saturating math) so no parsing logic is duplicated.
+- [x] **Add `sysfs.rs` shared helpers** (`read_trimmed`, `read_u64`, `format_bytes`, saturating math) so no parsing logic is duplicated.
 
 **Exit Criteria:** Pure-Rust `syslens` compiles cleanly with unit tests for all ported collectors.
 
