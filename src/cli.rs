@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 
-/// Pure-Rust Linux hardware, security & diagnostics inspector (`v0.2.0`).
+/// Pure-Rust Linux hardware, security & diagnostics inspector (`v0.3.0`).
 #[derive(Debug, Parser)]
 #[command(name = "syslens", version, about)]
 pub struct Cli {
@@ -12,17 +12,40 @@ pub struct Cli {
     pub command: Option<Command>,
 }
 
-/// Supported inspection sections in Phase 1.
+/// Supported inspection sections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
 pub enum Command {
     /// Quick system summary.
     Minimal,
-    /// Full available system report.
+    /// Full system report.
     Full,
-    /// CPU usage sampling.
+    /// Operating system release and user environment.
+    Os,
+    /// Kernel version, cmdline, modules, and uptime.
+    Kernel,
+    /// Machine, motherboard, and BIOS/UEFI DMI metadata.
+    #[command(visible_alias = "machine")]
+    Dmi,
+    /// Hypervisor and container virtualization detection.
+    #[command(visible_alias = "virtualization")]
+    Virt,
+    /// CPU topology, frequencies, flags, load, and usage.
     Cpu,
+    /// RAM and swap utilization.
+    Memory,
+    /// Graphics adapters and DRM VRAM metadata.
+    Gpu,
+    /// Display connectors, EDID, and backlight levels.
+    Displays,
+    /// Audio controllers and ALSA/sound server summary.
+    Audio,
     /// Block devices and mounted filesystems.
     Storage,
+    /// Network interfaces, traffic, and default gateway.
+    Network,
+    /// Battery and AC adapter telemetry.
+    #[command(visible_alias = "power")]
+    Battery,
     /// Thermal zones and hwmon temperatures.
     Temps,
     /// Hardware fan speeds.
@@ -49,8 +72,11 @@ mod tests {
         assert!(cli_json.json);
         assert_eq!(cli_json.command, Some(Command::Storage));
 
-        let cli_full = Cli::try_parse_from(["syslens", "full", "--json"]).expect("full json");
-        assert!(cli_full.json);
-        assert_eq!(cli_full.command, Some(Command::Full));
+        let cli_power = Cli::try_parse_from(["syslens", "power"]).expect("power alias");
+        assert_eq!(cli_power.command, Some(Command::Battery));
+
+        let cli_net = Cli::try_parse_from(["syslens", "network", "--json"]).expect("network json");
+        assert!(cli_net.json);
+        assert_eq!(cli_net.command, Some(Command::Network));
     }
 }

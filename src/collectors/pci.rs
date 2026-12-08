@@ -230,6 +230,8 @@ pub fn collect_from(sys_root: &Path, pci_ids_paths: &[&Path]) -> Result<Vec<PciD
         let vendor_id = hex_u16(&read_trimmed(&dev_path.join("vendor")).unwrap_or_default());
         let device_id = hex_u16(&read_trimmed(&dev_path.join("device")).unwrap_or_default());
         let class_id = hex_u32(&read_trimmed(&dev_path.join("class")).unwrap_or_default());
+        let link_speed = read_trimmed(&dev_path.join("current_link_speed"));
+        let link_width = read_trimmed(&dev_path.join("current_link_width"));
 
         let class_desc = class_name(class_id);
         let (vname, dname) = db.lookup(vendor_id, device_id);
@@ -246,6 +248,8 @@ pub fn collect_from(sys_root: &Path, pci_ids_paths: &[&Path]) -> Result<Vec<PciD
             class_id,
             class_name: class_desc,
             description,
+            link_speed,
+            link_width,
         });
     }
 
@@ -321,6 +325,14 @@ mod tests {
         root.write("sys/bus/pci/devices/0000:00:02.0/vendor", "0x8086\n");
         root.write("sys/bus/pci/devices/0000:00:02.0/device", "0x5678\n");
         root.write("sys/bus/pci/devices/0000:00:02.0/class", "0x030000\n");
+        root.write(
+            "sys/bus/pci/devices/0000:00:02.0/current_link_speed",
+            "8.0 GT/s PCIe\n",
+        );
+        root.write(
+            "sys/bus/pci/devices/0000:00:02.0/current_link_width",
+            "16\n",
+        );
 
         let devices =
             collect_from(&sys_root, &[ids_path.as_path()]).expect("pci collection succeeds");
@@ -328,6 +340,8 @@ mod tests {
         assert_eq!(devices[0].slot, "00:02.0");
         assert_eq!(devices[0].vendor_id, 0x8086);
         assert_eq!(devices[0].device_id, 0x5678);
+        assert_eq!(devices[0].link_speed.as_deref(), Some("8.0 GT/s PCIe"));
+        assert_eq!(devices[0].link_width.as_deref(), Some("16"));
         assert_eq!(
             devices[0].description,
             "VGA compatible controller: Intel Corporation Iris Xe Graphics"

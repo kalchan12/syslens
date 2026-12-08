@@ -3,8 +3,18 @@ use serde::{Deserialize, Serialize};
 /// Strongly-typed root report produced by `syslens` collectors.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SystemReport {
+    pub os: OsReport,
+    pub kernel: KernelReport,
+    pub dmi: DmiReport,
+    pub virtualization: VirtualizationReport,
     pub cpu: CpuReport,
+    pub memory: MemoryReport,
+    pub gpu: Vec<GpuInfo>,
+    pub displays: DisplaysReport,
+    pub audio: AudioReport,
     pub storage: StorageReport,
+    pub network: NetworkReport,
+    pub power: PowerReport,
     pub temps: TempsReport,
     pub fans: Vec<FanSensor>,
     pub usb: Vec<UsbDevice>,
@@ -12,10 +22,157 @@ pub struct SystemReport {
     pub processes: ProcessSummary,
 }
 
-/// CPU telemetry collected in Phase 1 (usage sampling).
+/// Operating system identification and runtime environment.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct OsReport {
+    pub id: Option<String>,
+    pub id_like: Option<String>,
+    pub pretty_name: Option<String>,
+    pub version_id: Option<String>,
+    pub codename: Option<String>,
+    pub home_url: Option<String>,
+    pub hostname: String,
+    pub arch: String,
+    pub user: Option<String>,
+    pub shell: Option<String>,
+    pub desktop: Option<String>,
+    pub term: Option<String>,
+}
+
+/// Kernel release, command line, loaded module count, and uptime.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct KernelReport {
+    pub name: String,
+    pub release: String,
+    pub version: String,
+    pub machine: String,
+    pub cmdline: Option<String>,
+    pub loaded_modules: usize,
+    pub uptime_seconds: u64,
+    pub uptime_display: String,
+    pub boot_time_epoch: Option<u64>,
+}
+
+/// Hardware identity, motherboard, and BIOS/UEFI firmware metadata from sysfs DMI.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DmiReport {
+    pub product_name: Option<String>,
+    pub sys_vendor: Option<String>,
+    pub product_family: Option<String>,
+    pub product_uuid: Option<String>,
+    pub dt_model: Option<String>,
+    pub board_vendor: Option<String>,
+    pub board_name: Option<String>,
+    pub board_version: Option<String>,
+    pub board_serial: Option<String>,
+    pub board_asset_tag: Option<String>,
+    pub bios_vendor: Option<String>,
+    pub bios_version: Option<String>,
+    pub bios_date: Option<String>,
+    pub bios_release: Option<String>,
+    pub ec_firmware: Option<String>,
+    pub boot_mode: String,
+}
+
+/// Hypervisor and container environment detection.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct VirtualizationReport {
+    pub virt_type: String,
+    pub is_vm: bool,
+    pub container: Option<String>,
+}
+
+/// CPU telemetry, topology, frequencies, flags, and load averages.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CpuReport {
+    pub model: Option<String>,
+    pub vendor: Option<String>,
+    pub logical_cores: usize,
+    pub physical_cores: usize,
+    pub cache_size: Option<String>,
+    pub mhz: Option<u64>,
+    pub per_core_mhz: Vec<u64>,
+    pub flags: Vec<String>,
+    pub load_avg_1m: f64,
+    pub load_avg_5m: f64,
+    pub load_avg_15m: f64,
     pub usage_percent: Option<u8>,
+}
+
+/// System RAM and swap usage parsed from `/proc/meminfo`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MemoryReport {
+    pub total_kb: u64,
+    pub free_kb: u64,
+    pub available_kb: u64,
+    pub buffers_kb: u64,
+    pub cached_kb: u64,
+    pub shared_kb: u64,
+    pub used_kb: u64,
+    pub swap_total_kb: u64,
+    pub swap_free_kb: u64,
+    pub swap_used_kb: u64,
+    pub use_percent: u8,
+    pub swap_use_percent: u8,
+    pub human: String,
+}
+
+/// Graphics adapter metadata from PCI + `/sys/class/drm`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GpuInfo {
+    pub slot: Option<String>,
+    pub card: Option<String>,
+    pub description: String,
+    pub vendor_id: Option<String>,
+    pub device_id: Option<String>,
+    pub driver: Option<String>,
+    pub vram_mb: Option<u64>,
+    pub link_speed: Option<String>,
+    pub link_width: Option<String>,
+}
+
+/// Display connectors and backlight state.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DisplaysReport {
+    pub connectors: Vec<DisplayConnector>,
+    pub backlights: Vec<BacklightInfo>,
+}
+
+/// Connected or discovered DRM display output.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DisplayConnector {
+    pub name: String,
+    pub status: String,
+    pub enabled: Option<String>,
+    pub resolution: Option<String>,
+    pub edid_present: bool,
+    pub monitor_name: Option<String>,
+}
+
+/// Backlight brightness control under `/sys/class/backlight`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct BacklightInfo {
+    pub name: String,
+    pub brightness: u64,
+    pub max_brightness: u64,
+    pub percent: u8,
+}
+
+/// Audio adapters and sound server summary.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AudioReport {
+    pub pci_devices: Vec<AudioPciDevice>,
+    pub alsa_cards: Vec<String>,
+    pub alsa_version: Option<String>,
+    pub pulse_sinks: Option<usize>,
+    pub pipewire_nodes: Option<usize>,
+}
+
+/// PCI audio controller summary.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AudioPciDevice {
+    pub slot: String,
+    pub description: String,
 }
 
 /// Physical block devices and mounted filesystems.
@@ -59,6 +216,60 @@ pub struct FilesystemInfo {
     pub use_percent: u8,
 }
 
+/// Network interfaces, traffic counters, and default gateway.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct NetworkReport {
+    pub interfaces: Vec<NetworkInterface>,
+    pub default_gateway: Option<String>,
+    pub default_interface: Option<String>,
+}
+
+/// Network interface state from `/sys/class/net` and `/proc/net/dev`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct NetworkInterface {
+    pub name: String,
+    pub if_type: Option<String>,
+    pub mac_address: Option<String>,
+    pub operstate: String,
+    pub speed_mbps: Option<u32>,
+    pub duplex: Option<String>,
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
+}
+
+/// Battery and AC power supply telemetry from `/sys/class/power_supply`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PowerReport {
+    pub batteries: Vec<BatteryInfo>,
+    pub ac_adapters: Vec<AcAdapterInfo>,
+}
+
+/// Battery status and energy metrics.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct BatteryInfo {
+    pub name: String,
+    pub status: String,
+    pub capacity_percent: Option<u8>,
+    pub energy_full_uwh: Option<u64>,
+    pub energy_now_uwh: Option<u64>,
+    pub charge_full_uah: Option<u64>,
+    pub charge_now_uah: Option<u64>,
+    pub voltage_uv: Option<u64>,
+    pub watt_hours_design: Option<f64>,
+    pub watt_hours_now: Option<f64>,
+    pub watts_now: Option<f64>,
+    pub technology: Option<String>,
+    pub model: Option<String>,
+    pub manufacturer: Option<String>,
+}
+
+/// Mains/AC adapter online status.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AcAdapterInfo {
+    pub name: String,
+    pub online: bool,
+}
+
 /// Thermal zone and hwmon temperature readings.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TempsReport {
@@ -99,6 +310,7 @@ pub struct UsbDevice {
     pub vendor_id: String,
     pub product_id: String,
     pub description: String,
+    pub speed_mbps: Option<String>,
 }
 
 /// PCI device discovered under `/sys/bus/pci/devices`.
@@ -110,6 +322,8 @@ pub struct PciDevice {
     pub class_id: u32,
     pub class_name: String,
     pub description: String,
+    pub link_speed: Option<String>,
+    pub link_width: Option<String>,
 }
 
 /// Process state totals and top resource consumers from `/proc`.

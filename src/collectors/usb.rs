@@ -22,6 +22,7 @@ pub fn collect_from(sys_root: &Path) -> Result<Vec<UsbDevice>, String> {
         let product_id = read_trimmed(&dev_path.join("idProduct")).unwrap_or_default();
         let product = read_trimmed(&dev_path.join("product"));
         let manufacturer = read_trimmed(&dev_path.join("manufacturer"));
+        let speed_mbps = read_trimmed(&dev_path.join("speed"));
 
         let description = match (manufacturer, product) {
             (Some(mfg), Some(prod)) => format!("{mfg} {prod}"),
@@ -36,6 +37,7 @@ pub fn collect_from(sys_root: &Path) -> Result<Vec<UsbDevice>, String> {
             vendor_id,
             product_id,
             description,
+            speed_mbps,
         });
     }
 
@@ -61,13 +63,13 @@ mod tests {
         root.write("bus/usb/devices/1-1/idProduct", "c534\n");
         root.write("bus/usb/devices/1-1/manufacturer", "Logitech\n");
         root.write("bus/usb/devices/1-1/product", "USB Receiver\n");
+        root.write("bus/usb/devices/1-1/speed", "12\n");
 
         root.write("bus/usb/devices/1-2/busnum", "1\n");
         root.write("bus/usb/devices/1-2/devnum", "3\n");
         root.write("bus/usb/devices/1-2/idVendor", "1234\n");
         root.write("bus/usb/devices/1-2/idProduct", "abcd\n");
 
-        // Interface directory without idVendor/idProduct must be skipped
         root.write("bus/usb/devices/1-1:1.0/bInterfaceClass", "03\n");
 
         let devices = collect_from(root.path()).expect("usb collection succeeds");
@@ -75,7 +77,9 @@ mod tests {
         assert_eq!(devices[0].vendor_id, "046d");
         assert_eq!(devices[0].product_id, "c534");
         assert_eq!(devices[0].description, "Logitech USB Receiver");
+        assert_eq!(devices[0].speed_mbps.as_deref(), Some("12"));
 
         assert_eq!(devices[1].description, "1234:abcd");
+        assert_eq!(devices[1].speed_mbps, None);
     }
 }

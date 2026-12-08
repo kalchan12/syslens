@@ -92,14 +92,14 @@ syslens/
 ---
 
 ### Phase 2 — Migrate Remaining Bash Collectors to Rust (`v0.3.0`)
-- [ ] **Hardware & Firmware Collectors:**
+- [x] **Hardware & Firmware Collectors:**
   - `dmi.rs`: Product, vendor, motherboard, BIOS/UEFI (`/sys/devices/virtual/dmi/id/*`, `/sys/firmware/efi`, device-tree fallback).
   - `memory.rs`: `/proc/meminfo` (RAM + Swap + Cached/Buffers/Available).
   - `battery.rs`: `/sys/class/power_supply/*` (`energy_*` and `charge_* * voltage_now` Wh + wattage + AC status).
   - `gpu.rs`: `/sys/class/drm/card*` + PCI VGA/3D/Display matching + VRAM.
   - `displays.rs`: `/sys/class/drm/*` EDID/connected status + `/sys/class/backlight/*` (optional `xrandr` fallback only if `DISPLAY` is set).
   - `audio.rs`: `/proc/asound/*` + PCI audio devices + optional `pactl`/`pw-cli` summary.
-- [ ] **OS, Network & Virtualization Collectors:**
+- [x] **OS, Network & Virtualization Collectors:**
   - `os_kernel.rs`: `/etc/os-release`, `uname`/kernel release, uptime, boot time, `/proc/cmdline`, loaded modules count (`/proc/modules`).
   - `network.rs`: `/sys/class/net/*` (MAC, operstate, link speed/duplex), `/proc/net/dev` totals, default gateway from `/proc/net/route` (no `ip route` subprocess needed!).
   - `virt.rs`: DMI/CPUID/container detection (`systemd-detect-virt` markers, `/proc/1/cgroup`, `/.dockerenv`).
