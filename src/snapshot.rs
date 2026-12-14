@@ -37,10 +37,12 @@ pub struct DiffEntry {
     pub new_value: Option<String>,
 }
 
-/// Structured diff between a baseline snapshot and the current report.
+/// Structured diff between a baseline snapshot and a target report or snapshot.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapshotDiff {
     pub baseline: String,
+    #[serde(default)]
+    pub target: Option<String>,
     pub entries: Vec<DiffEntry>,
     pub added_count: usize,
     pub removed_count: usize,
@@ -191,64 +193,164 @@ pub fn resolve_snapshot_path(dir: &Path, target: Option<&str>) -> Result<PathBuf
     Ok(canon_target)
 }
 
+fn insert_unique(map: &mut serde_json::Map<String, Value>, base_key: String, val: Value) {
+    if !map.contains_key(&base_key) {
+        map.insert(base_key, val);
+        return;
+    }
+    let mut seq = 2usize;
+    loop {
+        let candidate = format!("{base_key}#{seq}");
+        if !map.contains_key(&candidate) {
+            map.insert(candidate, val);
+            return;
+        }
+        seq += 1;
+    }
+}
+
 /// Build a canonical comparable JSON projection covering hardware, kernel, disks,
 /// listening ports, and security/audit posture (excluding volatile counters/uptime).
+/// Collections are keyed by natural identity so additions/removals do not shift indices.
 fn comparable_projection(report: &SystemReport) -> Value {
     let audit = audit::evaluate(report);
-    let security_findings: Vec<String> = audit
-        .findings
-        .iter()
-        .map(|f| format!("{}:{:?}:{}", f.check, f.severity, f.message))
-        .collect();
-
-    let disks: Vec<Value> = report
-        .storage
-        .disks
-        .iter()
-        .map(|d| {
+    let mut security_findings = serde_json::Map::new();
+    for f in &audit.findings {
+        insert_unique(
+            &mut security_findings,
+            f.check.clone(),
             serde_json::json!({
-                "name": d.name,
+                "severity": f.severity,
+                "message": f.message,
+            }),
+        );
+    }
+
+    let mut disks = serde_json::Map::new();
+    for d in &report.storage.disks {
+        let mut parts = serde_json::Map::new();
+        for p in &d.partitions {
+            insert_unique(
+                &mut parts,
+                p.name.clone(),
+                serde_json::json!({
+                    "size_bytes": p.size_bytes,
+                    "mount": p.mount,
+                }),
+            );
+        }
+        insert_unique(
+            &mut disks,
+            d.name.clone(),
+            serde_json::json!({
                 "size_bytes": d.size_bytes,
                 "model": d.model,
-                "partitions": d.partitions.iter().map(|p| {
-                    serde_json::json!({
-                        "name": p.name,
-                        "size_bytes": p.size_bytes,
-                        "mount": p.mount,
-                    })
-                }).collect::<Vec<_>>(),
-            })
-        })
-        .collect();
+                "media_type": d.media_type,
+                "removable": d.removable,
+                "partitions": Value::Object(parts),
+            }),
+        );
+    }
 
-    let filesystems: Vec<Value> = report
-        .storage
-        .filesystems
-        .iter()
-        .map(|f| {
+    let mut filesystems = serde_json::Map::new();
+    for f in &report.storage.filesystems {
+        insert_unique(
+            &mut filesystems,
+            f.mount_point.clone(),
             serde_json::json!({
                 "device": f.device,
-                "mount_point": f.mount_point,
                 "fs_type": f.fs_type,
                 "total_bytes": f.total_bytes,
-            })
-        })
-        .collect();
+            }),
+        );
+    }
 
-    let interfaces: Vec<Value> = report
-        .network
-        .interfaces
-        .iter()
-        .map(|n| {
+    let mut interfaces = serde_json::Map::new();
+    for n in &report.network.interfaces {
+        insert_unique(
+            &mut interfaces,
+            n.name.clone(),
             serde_json::json!({
-                "name": n.name,
+                "kind": n.kind,
+                "mtu": n.mtu,
                 "mac_address": n.mac_address,
                 "operstate": n.operstate,
                 "speed_mbps": n.speed_mbps,
                 "duplex": n.duplex,
-            })
-        })
-        .collect();
+                "ipv4_addrs": n.ipv4_addrs,
+                "ipv6_addrs": n.ipv6_addrs,
+            }),
+        );
+    }
+
+    let mut ports = serde_json::Map::new();
+    for p in &report.ports {
+        let key = format!("{:?}:{}:{}", p.protocol, p.local_addr, p.port).to_lowercase();
+        insert_unique(
+            &mut ports,
+            key,
+            serde_json::json!({
+                "exposure": p.exposure,
+                "uid": p.uid,
+                "user": p.user,
+                "service": p.service,
+            }),
+        );
+    }
+
+    let mut gpus = serde_json::Map::new();
+    for g in &report.gpu {
+        let key = g
+            .slot
+            .clone()
+            .or_else(|| g.card.clone())
+            .unwrap_or_else(|| g.description.clone());
+        insert_unique(
+            &mut gpus,
+            key,
+            serde_json::json!({
+                "card": g.card,
+                "description": g.description,
+                "driver": g.driver,
+                "vram_mb": g.vram_mb,
+                "link_speed": g.link_speed,
+                "link_width": g.link_width,
+            }),
+        );
+    }
+
+    let mut displays = serde_json::Map::new();
+    for c in &report.displays.connectors {
+        insert_unique(&mut displays, c.name.clone(), serde_json::json!(c));
+    }
+
+    let mut audio = serde_json::Map::new();
+    for a in &report.audio.pci_devices {
+        insert_unique(&mut audio, a.slot.clone(), serde_json::json!(a.description));
+    }
+
+    let mut pci = serde_json::Map::new();
+    for p in &report.pci {
+        insert_unique(&mut pci, p.slot.clone(), serde_json::json!(p));
+    }
+
+    let mut usb = serde_json::Map::new();
+    for u in &report.usb {
+        let key = format!("{}:{}@{}:{}", u.vendor_id, u.product_id, u.bus, u.device);
+        insert_unique(&mut usb, key, serde_json::json!(u));
+    }
+
+    let mut cpu_vulns = serde_json::Map::new();
+    for v in &report.security.cpu_vulnerabilities {
+        insert_unique(
+            &mut cpu_vulns,
+            v.name.clone(),
+            serde_json::json!({
+                "status": v.status,
+                "mitigated": v.mitigated,
+            }),
+        );
+    }
 
     serde_json::json!({
         "os": {
@@ -273,26 +375,49 @@ fn comparable_projection(report: &SystemReport) -> Value {
             "logical_cores": report.cpu.logical_cores,
             "physical_cores": report.cpu.physical_cores,
             "cache_size": report.cpu.cache_size,
+            "governor": report.cpu.governor,
+            "scaling_driver": report.cpu.scaling_driver,
         },
         "memory": {
             "total_kb": report.memory.total_kb,
             "swap_total_kb": report.memory.swap_total_kb,
         },
-        "gpu": report.gpu,
-        "displays": report.displays.connectors,
-        "audio": report.audio.pci_devices,
-        "disks": disks,
-        "filesystems": filesystems,
+        "gpu": Value::Object(gpus),
+        "displays": Value::Object(displays),
+        "audio": Value::Object(audio),
+        "disks": Value::Object(disks),
+        "filesystems": Value::Object(filesystems),
         "network": {
-            "interfaces": interfaces,
+            "interfaces": Value::Object(interfaces),
             "default_gateway": report.network.default_gateway,
             "default_interface": report.network.default_interface,
+            "dns_servers": report.network.dns_servers,
         },
-        "ports": report.ports,
-        "usb": report.usb,
-        "pci": report.pci,
-        "security": report.security,
-        "security_findings": security_findings,
+        "ports": Value::Object(ports),
+        "usb": Value::Object(usb),
+        "pci": Value::Object(pci),
+        "security": {
+            "aslr_level": report.security.aslr_level,
+            "aslr": report.security.aslr,
+            "ptrace_scope": report.security.ptrace_scope,
+            "kptr_restrict": report.security.kptr_restrict,
+            "dmesg_restrict": report.security.dmesg_restrict,
+            "unprivileged_bpf_disabled": report.security.unprivileged_bpf_disabled,
+            "protected_symlinks": report.security.protected_symlinks,
+            "protected_hardlinks": report.security.protected_hardlinks,
+            "apparmor_enabled": report.security.apparmor_enabled,
+            "apparmor_profiles": report.security.apparmor_profiles,
+            "selinux": report.security.selinux,
+            "lsm_stack": report.security.lsm_stack,
+            "lockdown": report.security.lockdown,
+            "secure_boot": report.security.secure_boot,
+            "reboot_required": report.security.reboot_required,
+            "failed_systemd_units": report.security.failed_systemd_units,
+            "ssh": report.security.ssh,
+            "firewall": report.security.firewall,
+            "cpu_vulnerabilities": Value::Object(cpu_vulns),
+        },
+        "security_findings": Value::Object(security_findings),
     })
 }
 
@@ -388,11 +513,27 @@ pub fn diff_reports(
 
     SnapshotDiff {
         baseline: baseline_name.into(),
+        target: Some("current".into()),
         entries,
         added_count,
         removed_count,
         changed_count,
     }
+}
+
+/// Load a saved snapshot from `dir`, returning `(filename, report)`.
+pub fn load_snapshot(dir: &Path, target: Option<&str>) -> Result<(String, SystemReport), String> {
+    let path = resolve_snapshot_path(dir, target)?;
+    let raw =
+        fs::read_to_string(&path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let report: SystemReport = serde_json::from_str(&raw)
+        .map_err(|e| format!("failed to parse snapshot {}: {e}", path.display()))?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("snapshot")
+        .to_string();
+    Ok((name, report))
 }
 
 /// Load a baseline snapshot file in `dir` and diff it against `current`.
@@ -401,17 +542,38 @@ pub fn diff_against_file(
     target: Option<&str>,
     current: &SystemReport,
 ) -> Result<SnapshotDiff, String> {
-    let path = resolve_snapshot_path(dir, target)?;
-    let raw =
-        fs::read_to_string(&path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-    let baseline_report: SystemReport = serde_json::from_str(&raw)
-        .map_err(|e| format!("failed to parse snapshot {}: {e}", path.display()))?;
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("snapshot")
-        .to_string();
+    let (name, baseline_report) = load_snapshot(dir, target)?;
     Ok(diff_reports(name, &baseline_report, current))
+}
+
+/// Diff two saved snapshots inside `dir` (`old_target` -> `new_target`).
+pub fn diff_between_files(
+    dir: &Path,
+    old_target: &str,
+    new_target: &str,
+) -> Result<SnapshotDiff, String> {
+    let (old_name, old_report) = load_snapshot(dir, Some(old_target))?;
+    let (new_name, new_report) = load_snapshot(dir, Some(new_target))?;
+    let mut diff = diff_reports(old_name, &old_report, &new_report);
+    diff.target = Some(new_name);
+    Ok(diff)
+}
+
+/// Delete older snapshots in `dir`, keeping the newest `keep` files.
+pub fn prune(dir: &Path, keep: usize) -> Result<Vec<PathBuf>, String> {
+    let items = list(dir)?;
+    if items.len() <= keep {
+        return Ok(Vec::new());
+    }
+    let remove_count = items.len() - keep;
+    let mut removed = Vec::with_capacity(remove_count);
+    for item in items.into_iter().take(remove_count) {
+        let canon = resolve_snapshot_path(dir, item.path.to_str())?;
+        fs::remove_file(&canon)
+            .map_err(|e| format!("failed to remove {}: {e}", canon.display()))?;
+        removed.push(canon);
+    }
+    Ok(removed)
 }
 
 #[cfg(test)]
@@ -476,6 +638,15 @@ mod tests {
                 aslr: "full".into(),
                 ..Default::default()
             },
+            ports: vec![ListeningPort {
+                protocol: PortProtocol::Tcp,
+                local_addr: "127.0.0.1".into(),
+                port: 631,
+                exposure: PortExposure::Loopback,
+                uid: 0,
+                inode: 2,
+                ..Default::default()
+            }],
             ..Default::default()
         };
 
@@ -486,15 +657,19 @@ mod tests {
             size_bytes: 1_000_000,
             ..Default::default()
         });
-        new.ports.push(ListeningPort {
-            protocol: PortProtocol::Tcp,
-            local_addr: "0.0.0.0".into(),
-            port: 22,
-            exposure: PortExposure::Wildcard,
-            uid: 0,
-            inode: 1,
-            ..Default::default()
-        });
+        // Insert a lower-numbered port before 631; identity keying must NOT mutate port 631
+        new.ports.insert(
+            0,
+            ListeningPort {
+                protocol: PortProtocol::Tcp,
+                local_addr: "0.0.0.0".into(),
+                port: 22,
+                exposure: PortExposure::Wildcard,
+                uid: 0,
+                inode: 1,
+                ..Default::default()
+            },
+        );
         new.security.aslr_level = Some(0);
         new.security.aslr = "disabled".into();
 
@@ -508,10 +683,50 @@ mod tests {
         assert!(diff
             .entries
             .iter()
-            .any(|e| e.path.starts_with("ports[0]") && e.kind == DiffKind::Added));
+            .any(|e| e.path.starts_with("ports.tcp:0.0.0.0:22") && e.kind == DiffKind::Added));
+        assert!(!diff
+            .entries
+            .iter()
+            .any(|e| e.path.contains("127.0.0.1:631")));
         assert!(diff
             .entries
             .iter()
-            .any(|e| e.path.starts_with("disks[0]") && e.kind == DiffKind::Added));
+            .any(|e| e.path.starts_with("disks.nvme0n1") && e.kind == DiffKind::Added));
+    }
+
+    #[test]
+    fn test_diff_between_files_and_prune() {
+        let root = TestRoot::new("snapshot_prune");
+        let snap_dir = root.path().join("snapshots");
+
+        let mut r1 = SystemReport::default();
+        r1.os.hostname = "host".into();
+        r1.kernel.release = "6.8.0".into();
+
+        let mut r2 = r1.clone();
+        r2.kernel.release = "6.9.0".into();
+
+        let mut r3 = r2.clone();
+        r3.kernel.release = "6.10.0".into();
+
+        let p1 = save(&snap_dir, &r1).expect("save 1");
+        let p2 = save(&snap_dir, &r2).expect("save 2");
+        let _p3 = save(&snap_dir, &r3).expect("save 3");
+
+        let diff = diff_between_files(
+            &snap_dir,
+            p1.file_name().unwrap().to_str().unwrap(),
+            p2.file_name().unwrap().to_str().unwrap(),
+        )
+        .expect("two-file diff ok");
+        assert_eq!(diff.target.as_deref(), p2.file_name().unwrap().to_str());
+        assert!(diff
+            .entries
+            .iter()
+            .any(|e| e.path == "kernel.release" && e.old_value.as_deref() == Some("6.8.0")));
+
+        let removed = prune(&snap_dir, 2).expect("prune succeeds");
+        assert_eq!(removed.len(), 1);
+        assert_eq!(list(&snap_dir).expect("list").len(), 2);
     }
 }

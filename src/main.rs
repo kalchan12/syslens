@@ -16,9 +16,40 @@ fn emit_section<T: Serialize>(
     if cli.json {
         println!("{}", export::json::render(value)?);
     } else if cli.markdown || cli.html {
-        return Err("--markdown and --html are supported for `full` and `minimal` reports".into());
+        return Err(
+            "--markdown and --html are supported for `minimal`, `full`, `doctor`/`audit`, `snapshot show`, and `snapshot diff`"
+                .into(),
+        );
     } else {
         print!("{}", terminal_render());
+    }
+    Ok(())
+}
+
+fn emit_full_or_minimal(
+    cli: &Cli,
+    is_minimal: bool,
+    report: &syslens::model::SystemReport,
+    theme: Theme,
+) -> Result<(), String> {
+    if cli.json {
+        println!("{}", export::json::render(report)?);
+    } else if cli.markdown {
+        if is_minimal {
+            print!("{}", export::markdown::render_minimal(report));
+        } else {
+            print!("{}", export::markdown::render_full(report));
+        }
+    } else if cli.html {
+        if is_minimal {
+            print!("{}", export::html::render_minimal(report));
+        } else {
+            print!("{}", export::html::render_full(report));
+        }
+    } else if is_minimal {
+        print!("{}", terminal::render_minimal(report, theme));
+    } else {
+        print!("{}", terminal::render_full(report, theme));
     }
     Ok(())
 }
@@ -33,17 +64,7 @@ fn run(cli: Cli) -> Result<i32, String> {
             for w in &warnings {
                 eprintln!("syslens warning: {w}");
             }
-            if cli.json {
-                println!("{}", export::json::render(&report)?);
-            } else if cli.markdown {
-                print!("{}", export::markdown::render_report(&report));
-            } else if cli.html {
-                print!("{}", export::html::render_report(&report));
-            } else if cmd == Command::Minimal {
-                print!("{}", terminal::render_minimal(&report, theme));
-            } else {
-                print!("{}", terminal::render_full(&report, theme));
-            }
+            emit_full_or_minimal(&cli, cmd == Command::Minimal, &report, theme)?;
         }
         Command::Os => {
             let (os, _) = collectors::os_kernel::collect()?;
@@ -131,9 +152,15 @@ fn run(cli: Cli) -> Result<i32, String> {
                 eprintln!("syslens warning: {w}");
             }
             let audit_report = audit::evaluate(&report);
-            emit_section(&cli, &audit_report, || {
-                terminal::render_audit(&audit_report, theme)
-            })?;
+            if cli.json {
+                println!("{}", export::json::render(&audit_report)?);
+            } else if cli.markdown {
+                print!("{}", export::markdown::render_audit(&audit_report));
+            } else if cli.html {
+                print!("{}", export::html::render_audit(&audit_report));
+            } else {
+                print!("{}", terminal::render_audit(&audit_report, theme));
+            }
             if cli.strict && audit_report.critical_count > 0 {
                 return Ok(1);
             }
@@ -164,16 +191,48 @@ fn run(cli: Cli) -> Result<i32, String> {
                         print!("{}", terminal::render_snapshot_list(&items, theme));
                     }
                 }
-                SnapshotAction::Diff { file } => {
-                    let (report, warnings) = collectors::collect_all(false);
-                    for w in &warnings {
-                        eprintln!("syslens warning: {w}");
-                    }
-                    let diff = snapshot::diff_against_file(&snap_dir, file.as_deref(), &report)?;
+                SnapshotAction::Show { file } => {
+                    let (_, report) = snapshot::load_snapshot(&snap_dir, file.as_deref())?;
+                    emit_full_or_minimal(&cli, false, &report, theme)?;
+                }
+                SnapshotAction::Diff { file, other } => {
+                    let diff = match (file.as_deref(), other.as_deref()) {
+                        (Some(old_file), Some(new_file)) => {
+                            snapshot::diff_between_files(&snap_dir, old_file, new_file)?
+                        }
+                        _ => {
+                            let (report, warnings) = collectors::collect_all(false);
+                            for w in &warnings {
+                                eprintln!("syslens warning: {w}");
+                            }
+                            snapshot::diff_against_file(&snap_dir, file.as_deref(), &report)?
+                        }
+                    };
                     if cli.json {
                         println!("{}", export::json::render(&diff)?);
+                    } else if cli.markdown {
+                        print!("{}", export::markdown::render_snapshot_diff(&diff));
+                    } else if cli.html {
+                        print!("{}", export::html::render_snapshot_diff(&diff));
                     } else {
                         print!("{}", terminal::render_snapshot_diff(&diff, theme));
+                    }
+                }
+                SnapshotAction::Prune { keep } => {
+                    let removed = snapshot::prune(&snap_dir, *keep)?;
+                    if cli.json {
+                        println!(
+                            "{}",
+                            export::json::render(&serde_json::json!({
+                                "kept": keep,
+                                "removed_count": removed.len(),
+                                "removed": removed,
+                            }))?
+                        );
+                    } else if removed.is_empty() {
+                        println!("✓ Nothing to prune (keeping up to {keep} snapshots).");
+                    } else {
+                        println!("✓ Pruned {} old snapshot(s).", removed.len());
                     }
                 }
             }

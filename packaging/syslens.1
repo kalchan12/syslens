@@ -23,8 +23,8 @@ Display a single subsystem section.
 .B doctor, audit
 Run threshold and security posture checks with remediation hints.
 .TP
-.B snapshot save | list | diff [FILE]
-Save, list, or semantically diff system snapshots stored under
+.B snapshot save | list | show [FILE] | diff [FILE] [OTHER] | prune [\-\-keep N]
+Save, list, inspect, semantically diff, or prune system snapshots stored under
 \fI$XDG_DATA_HOME/syslens/snapshots\fR.
 .SH OPTIONS
 .TP
@@ -32,10 +32,10 @@ Save, list, or semantically diff system snapshots stored under
 Emit machine-readable JSON output.
 .TP
 .B \-\-markdown
-Emit a GitHub-Flavored Markdown report (\fBminimal\fR / \fBfull\fR).
+Emit a GitHub-Flavored Markdown report (\fBminimal\fR, \fBfull\fR, \fBdoctor\fR/\fBaudit\fR, \fBsnapshot show/diff\fR).
 .TP
 .B \-\-html
-Emit a self-contained dark HTML5 report (\fBminimal\fR / \fBfull\fR).
+Emit a self-contained dark HTML5 report (\fBminimal\fR, \fBfull\fR, \fBdoctor\fR/\fBaudit\fR, \fBsnapshot show/diff\fR).
 .TP
 .B \-\-no\-color
 Disable ANSI color sequences in terminal output.

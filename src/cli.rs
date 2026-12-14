@@ -93,10 +93,23 @@ pub enum SnapshotAction {
     Save,
     /// List saved snapshots.
     List,
-    /// Compare the current system against a saved snapshot (latest if omitted).
-    Diff {
+    /// Display a saved snapshot (latest if omitted).
+    Show {
         /// Optional snapshot filename or path inside the snapshot directory.
         file: Option<String>,
+    },
+    /// Compare a saved snapshot against the current system, or compare two saved snapshots.
+    Diff {
+        /// Baseline snapshot filename or path (latest if omitted).
+        file: Option<String>,
+        /// Optional second snapshot filename or path to compare against `file` instead of the live host.
+        other: Option<String>,
+    },
+    /// Delete old snapshots, keeping the newest `--keep` snapshots.
+    Prune {
+        /// Number of most-recent snapshots to keep.
+        #[arg(long, default_value_t = 10)]
+        keep: usize,
     },
 }
 
@@ -121,8 +134,30 @@ mod tests {
             cli_snap.command,
             Some(Command::Snapshot {
                 action: SnapshotAction::Diff {
-                    file: Some("baseline.json".into())
+                    file: Some("baseline.json".into()),
+                    other: None,
                 }
+            })
+        );
+
+        let cli_two =
+            Cli::try_parse_from(["syslens", "snapshot", "diff", "a.json", "b.json"]).expect("two");
+        assert_eq!(
+            cli_two.command,
+            Some(Command::Snapshot {
+                action: SnapshotAction::Diff {
+                    file: Some("a.json".into()),
+                    other: Some("b.json".into()),
+                }
+            })
+        );
+
+        let cli_prune =
+            Cli::try_parse_from(["syslens", "snapshot", "prune", "--keep", "5"]).expect("prune");
+        assert_eq!(
+            cli_prune.command,
+            Some(Command::Snapshot {
+                action: SnapshotAction::Prune { keep: 5 }
             })
         );
 

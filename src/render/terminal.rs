@@ -1046,12 +1046,14 @@ pub fn render_snapshot_list(items: &[SnapshotMeta], theme: Theme) -> String {
 /// Render semantic snapshot diff output.
 pub fn render_snapshot_diff(diff: &SnapshotDiff, theme: Theme) -> String {
     let mut out = String::new();
+    let target = diff.target.as_deref().unwrap_or("current");
     let _ = writeln!(
         out,
-        "{}Comparing against snapshot:{} {}",
+        "{}Comparing snapshot:{} {} -> {}",
         theme.bold(),
         theme.reset(),
-        diff.baseline
+        diff.baseline,
+        target
     );
     if diff.entries.is_empty() {
         let _ = writeln!(
