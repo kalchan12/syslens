@@ -8,6 +8,7 @@ use crate::model::{
     VirtualizationReport,
 };
 use crate::snapshot::{DiffKind, SnapshotDiff, SnapshotMeta};
+use crate::sysfs::format_bytes_short;
 
 /// ANSI color palette controlled by TTY detection, `NO_COLOR`, and `--no-color`.
 #[derive(Debug, Clone, Copy)]
@@ -287,11 +288,20 @@ pub fn render_dmi(dmi: &DmiReport, theme: Theme) -> String {
     box_start(&mut out, "Hardware & Firmware (DMI)", theme);
     kv_opt(&mut out, "Vendor", dmi.sys_vendor.as_deref(), theme);
     kv_opt(&mut out, "Product", dmi.product_name.as_deref(), theme);
+    kv_opt(&mut out, "Family", dmi.product_family.as_deref(), theme);
     kv_opt(&mut out, "Board", dmi.board_name.as_deref(), theme);
     kv_opt(&mut out, "Board Vendor", dmi.board_vendor.as_deref(), theme);
+    kv_opt(
+        &mut out,
+        "Board Version",
+        dmi.board_version.as_deref(),
+        theme,
+    );
     kv_opt(&mut out, "BIOS Vendor", dmi.bios_vendor.as_deref(), theme);
     kv_opt(&mut out, "BIOS Version", dmi.bios_version.as_deref(), theme);
     kv_opt(&mut out, "BIOS Date", dmi.bios_date.as_deref(), theme);
+    kv_opt(&mut out, "BIOS Release", dmi.bios_release.as_deref(), theme);
+    kv_opt(&mut out, "EC Firmware", dmi.ec_firmware.as_deref(), theme);
     kv(&mut out, "Boot Mode", &dmi.boot_mode, theme);
     kv_opt(&mut out, "Device Tree", dmi.dt_model.as_deref(), theme);
     box_end(&mut out, theme);
@@ -330,7 +340,28 @@ pub fn render_cpu(cpu: &CpuReport, theme: Theme) -> String {
     if let Some(mhz) = cpu.mhz {
         kv(&mut out, "Frequency", &format!("{mhz} MHz"), theme);
     }
+    if !cpu.per_core_mhz.is_empty() {
+        let min = cpu.per_core_mhz.iter().copied().min().unwrap_or(0);
+        let max = cpu.per_core_mhz.iter().copied().max().unwrap_or(0);
+        let sum: u64 = cpu.per_core_mhz.iter().sum();
+        let avg = sum / cpu.per_core_mhz.len() as u64;
+        kv(
+            &mut out,
+            "Core Clocks",
+            &format!("{min}–{max} MHz (avg {avg} MHz)"),
+            theme,
+        );
+    }
     kv_opt(&mut out, "Cache", cpu.cache_size.as_deref(), theme);
+    const KEY_FLAGS: &[&str] = &["vmx", "svm", "avx2", "avx512f", "aes", "sha_ni", "neon"];
+    let notable: Vec<&str> = KEY_FLAGS
+        .iter()
+        .copied()
+        .filter(|f| cpu.flags.iter().any(|cf| cf == f))
+        .collect();
+    if !notable.is_empty() {
+        kv(&mut out, "Features", &notable.join(", "), theme);
+    }
     if let Some(pct) = cpu.usage_percent {
         kv(&mut out, "Usage", &usage_bar(pct, 24, theme), theme);
     }
@@ -398,11 +429,27 @@ pub fn render_gpu(gpus: &[GpuInfo], theme: Theme) -> String {
     } else {
         for g in gpus {
             line(&mut out, &g.description, theme);
+            if let Some(slot) = &g.slot {
+                let card = g
+                    .card
+                    .as_deref()
+                    .map_or_else(String::new, |c| format!(" ({c})"));
+                kv(&mut out, "  Slot", &format!("{slot}{card}"), theme);
+            } else {
+                kv_opt(&mut out, "  Device", g.card.as_deref(), theme);
+            }
             if let Some(driver) = &g.driver {
                 kv(&mut out, "  Driver", driver, theme);
             }
             if let Some(vram) = g.vram_mb {
                 kv(&mut out, "  VRAM", &format!("{vram} MiB"), theme);
+            }
+            if let Some(speed) = &g.link_speed {
+                let width = g
+                    .link_width
+                    .as_deref()
+                    .map_or_else(String::new, |w| format!(" x{w}"));
+                kv(&mut out, "  PCIe Link", &format!("{speed}{width}"), theme);
             }
         }
     }
@@ -482,11 +529,16 @@ pub fn render_storage(storage: &StorageReport, theme: Theme) -> String {
         }
     }
     for fs in &storage.filesystems {
+        let inode_note = if fs.inodes_total > 0 && fs.inodes_use_percent >= 50 {
+            format!(" [inodes {}%]", fs.inodes_use_percent)
+        } else {
+            String::new()
+        };
         kv(
             &mut out,
             &fs.mount_point,
             &format!(
-                "{} ({}/{})  {}",
+                "{} ({}/{})  {}{inode_note}",
                 fs.fs_type,
                 fs.used_human,
                 fs.total_human,
@@ -506,14 +558,22 @@ pub fn render_network(net: &NetworkReport, theme: Theme) -> String {
         let speed = iface
             .speed_mbps
             .map_or_else(|| "?".to_string(), |s| format!("{s} Mb/s"));
+        let duplex = iface
+            .duplex
+            .as_deref()
+            .map_or_else(String::new, |d| format!(" ({d})"));
+        let traffic = format!(
+            "rx={} tx={}",
+            format_bytes_short(iface.rx_bytes),
+            format_bytes_short(iface.tx_bytes)
+        );
         kv(
             &mut out,
             &iface.name,
             &format!(
-                "{} | mac={} | speed={}",
+                "{} | mac={} | speed={speed}{duplex} | {traffic}",
                 iface.operstate,
                 iface.mac_address.as_deref().unwrap_or("?"),
-                speed
             ),
             theme,
         );
@@ -566,7 +626,22 @@ pub fn render_power(power: &PowerReport, theme: Theme) -> String {
         let pct = b
             .capacity_percent
             .map_or_else(|| "?".to_string(), |c| format!("{c}%"));
-        kv(&mut out, &b.name, &format!("{} ({pct})", b.status), theme);
+        let mut details = vec![format!("{} ({pct})", b.status)];
+        if let (Some(now), Some(full)) = (b.watt_hours_now, b.watt_hours_design) {
+            details.push(format!("{now:.1}/{full:.1} Wh"));
+        } else if let Some(full) = b.watt_hours_design {
+            details.push(format!("{full:.1} Wh"));
+        }
+        if let Some(watts) = b.watts_now {
+            details.push(format!("{watts:.1} W"));
+        }
+        if let Some(tech) = &b.technology {
+            details.push(tech.clone());
+        }
+        if let Some(model) = &b.model {
+            details.push(model.clone());
+        }
+        kv(&mut out, &b.name, &details.join(" | "), theme);
     }
     for ac in &power.ac_adapters {
         kv(
@@ -650,7 +725,16 @@ pub fn render_pci(pci: &[PciDevice], theme: Theme) -> String {
     let mut out = String::new();
     box_start(&mut out, "PCI Devices", theme);
     for p in pci {
-        line(&mut out, &format!("{}  {}", p.slot, p.description), theme);
+        let link = match (&p.link_speed, &p.link_width) {
+            (Some(s), Some(w)) => format!(" [{s} x{w}]"),
+            (Some(s), None) => format!(" [{s}]"),
+            _ => String::new(),
+        };
+        line(
+            &mut out,
+            &format!("{}  {}{link}", p.slot, p.description),
+            theme,
+        );
     }
     box_end(&mut out, theme);
     out
@@ -663,20 +747,46 @@ pub fn render_processes(procs: &ProcessSummary, theme: Theme) -> String {
         &mut out,
         "Totals",
         &format!(
-            "{} total ({} running, {} sleeping, {} zombie, {} stopped)",
-            procs.total, procs.running, procs.sleeping, procs.zombie, procs.stopped
+            "{} total ({} running, {} sleeping, {} idle, {} zombie, {} stopped)",
+            procs.total, procs.running, procs.sleeping, procs.idle, procs.zombie, procs.stopped
         ),
         theme,
     );
-    for p in &procs.top_cpu {
+    if !procs.top_cpu.is_empty() {
         line(
             &mut out,
-            &format!(
-                "PID {:>6}  CPU {:>5.1}%  MEM {:>5.1}%  {}",
-                p.pid, p.cpu_percent, p.mem_percent, p.command
-            ),
+            &format!("{}Top CPU:{}", theme.bold(), theme.reset()),
             theme,
         );
+        for p in &procs.top_cpu {
+            line(
+                &mut out,
+                &format!(
+                    "  PID {:>6}  CPU {:>5.1}%  MEM {:>5.1}%  {}",
+                    p.pid, p.cpu_percent, p.mem_percent, p.command
+                ),
+                theme,
+            );
+        }
+    }
+    if !procs.top_mem.is_empty() {
+        line(
+            &mut out,
+            &format!("{}Top Memory (RSS):{}", theme.bold(), theme.reset()),
+            theme,
+        );
+        for p in &procs.top_mem {
+            line(
+                &mut out,
+                &format!(
+                    "  PID {:>6}  RSS {:>8}  {}",
+                    p.pid,
+                    format_bytes_short(p.rss_kb.saturating_mul(1024)),
+                    p.command
+                ),
+                theme,
+            );
+        }
     }
     box_end(&mut out, theme);
     out

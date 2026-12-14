@@ -124,7 +124,13 @@ pub fn collect_from(proc_root: &Path) -> Result<ProcessSummary, String> {
         let display_cmd = if cmdline.is_empty() {
             format!("[{comm}]")
         } else {
-            cmdline.chars().take(55).collect()
+            let mut chars = cmdline.chars();
+            let prefix: String = chars.by_ref().take(54).collect();
+            if chars.next().is_some() {
+                format!("{prefix}…")
+            } else {
+                cmdline
+            }
         };
 
         processes.push(ProcInfo {
@@ -147,6 +153,7 @@ pub fn collect_from(proc_root: &Path) -> Result<ProcessSummary, String> {
         match p.state.as_str() {
             "R" => summary.running += 1,
             "S" | "D" => summary.sleeping += 1,
+            "I" => summary.idle += 1,
             "Z" => summary.zombie += 1,
             "T" | "t" => summary.stopped += 1,
             _ => {}
@@ -260,10 +267,19 @@ mod tests {
         root.write("200/status", "Name:\tdefunct_task\n");
         root.write("200/cmdline", "");
 
+        // Idle kernel thread
+        root.write(
+            "300/stat",
+            "300 (kworker/0:0) I 2 0 0 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 10 0 0",
+        );
+        root.write("300/status", "Name:\tkworker/0:0\n");
+        root.write("300/cmdline", "");
+
         let summary = collect_from(root.path()).expect("process collection succeeds");
-        assert_eq!(summary.total, 2);
+        assert_eq!(summary.total, 3);
         assert_eq!(summary.running, 1);
         assert_eq!(summary.zombie, 1);
+        assert_eq!(summary.idle, 1);
         assert_eq!(summary.sleeping, 0);
 
         assert_eq!(summary.top_cpu[0].pid, 100);

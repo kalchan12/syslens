@@ -90,30 +90,38 @@ fn check_cpu_and_thermals(report: &SystemReport, findings: &mut Vec<AuditFinding
         }
     }
 
-    for zone in &report.temps.zones {
-        if zone.celsius >= 80.0 {
+    fn check_temp_reading(
+        findings: &mut Vec<AuditFinding>,
+        check: &str,
+        label: &str,
+        celsius: f64,
+    ) {
+        if celsius >= 80.0 {
             push_finding(
                 findings,
-                "thermals.zone",
+                check,
                 Severity::Critical,
-                format!(
-                    "Temperature critical: {} = {:.1}°C",
-                    zone.name, zone.celsius
-                ),
+                format!("Temperature critical: {label} = {celsius:.1}°C"),
                 Some("Check cooling fans, airflow, and thermal paste."),
             );
-        } else if zone.celsius >= 60.0 {
+        } else if celsius >= 60.0 {
             push_finding(
                 findings,
-                "thermals.zone",
+                check,
                 Severity::Warn,
-                format!(
-                    "Temperature elevated: {} = {:.1}°C",
-                    zone.name, zone.celsius
-                ),
+                format!("Temperature elevated: {label} = {celsius:.1}°C"),
                 None,
             );
         }
+    }
+
+    for zone in &report.temps.zones {
+        check_temp_reading(findings, "thermals.zone", &zone.name, zone.celsius);
+    }
+
+    for hw in &report.temps.hwmon {
+        let label = format!("{}/{}", hw.chip, hw.label.as_deref().unwrap_or(&hw.sensor));
+        check_temp_reading(findings, "thermals.hwmon", &label, hw.celsius);
     }
 }
 
@@ -141,6 +149,32 @@ fn check_storage_power_and_procs(report: &SystemReport, findings: &mut Vec<Audit
                 ),
                 Some("Clean caches, old logs, or unused snapshots."),
             );
+        }
+
+        if fs.inodes_total > 0 {
+            if fs.inodes_use_percent > 90 {
+                push_finding(
+                    findings,
+                    "storage.inodes",
+                    Severity::Critical,
+                    format!(
+                        "Filesystem {} inode usage critical: {}%",
+                        fs.mount_point, fs.inodes_use_percent
+                    ),
+                    Some("Remove stale small files, caches, or unused build artifacts."),
+                );
+            } else if fs.inodes_use_percent > 75 {
+                push_finding(
+                    findings,
+                    "storage.inodes",
+                    Severity::Warn,
+                    format!(
+                        "Filesystem {} inode usage high: {}%",
+                        fs.mount_point, fs.inodes_use_percent
+                    ),
+                    Some("Inspect directories with large numbers of small files."),
+                );
+            }
         }
     }
 
@@ -488,5 +522,44 @@ mod tests {
         assert_eq!(audit.critical_count, 0);
         assert_eq!(audit.warn_count, 0);
         assert!(audit.ok_count >= 5);
+    }
+
+    #[test]
+    fn test_audit_flags_hwmon_temps_and_inodes() {
+        use crate::model::{FilesystemInfo, HwmonTemp, StorageReport, TempsReport};
+
+        let report = SystemReport {
+            temps: TempsReport {
+                hwmon: vec![HwmonTemp {
+                    chip: "k10temp".into(),
+                    sensor: "temp1".into(),
+                    label: Some("Tctl".into()),
+                    celsius: 84.5,
+                }],
+                ..Default::default()
+            },
+            storage: StorageReport {
+                filesystems: vec![FilesystemInfo {
+                    mount_point: "/var".into(),
+                    use_percent: 40,
+                    inodes_total: 1000,
+                    inodes_used: 950,
+                    inodes_use_percent: 95,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let audit = evaluate(&report);
+        assert!(audit
+            .findings
+            .iter()
+            .any(|f| f.check == "thermals.hwmon" && f.severity == Severity::Critical));
+        assert!(audit
+            .findings
+            .iter()
+            .any(|f| f.check == "storage.inodes" && f.severity == Severity::Critical));
     }
 }

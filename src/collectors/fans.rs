@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crate::model::FanSensor;
-use crate::sysfs::{read_trimmed, read_u32, sorted_dir_entries};
+use crate::sysfs::{hwmon_chip_name, read_trimmed, read_u32, sorted_dir_entries};
 
 /// Collect hwmon fan sensors under `sys_root`.
 pub fn collect_from(sys_root: &Path) -> Result<Vec<FanSensor>, String> {
@@ -9,11 +9,7 @@ pub fn collect_from(sys_root: &Path) -> Result<Vec<FanSensor>, String> {
     let hwmon_dir = sys_root.join("class/hwmon");
 
     for hw in sorted_dir_entries(&hwmon_dir, |name, _| name.starts_with("hwmon")) {
-        let chip = hw
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("hwmon")
-            .to_string();
+        let chip = hwmon_chip_name(&hw);
 
         let inputs = sorted_dir_entries(&hw, |name, _| {
             name.starts_with("fan") && name.ends_with("_input")
@@ -61,9 +57,11 @@ mod tests {
         root.write("class/hwmon/hwmon1/fan1_label", "CPU Fan\n");
         root.write("class/hwmon/hwmon1/fan2_input", "920\n");
         root.write("class/hwmon/hwmon1/fan3_input", "not_a_number\n");
+        root.write("class/hwmon/hwmon2/name", "nct6775\n");
+        root.write("class/hwmon/hwmon2/fan1_input", "0\n");
 
         let fans = collect_from(root.path()).expect("fans collection succeeds");
-        assert_eq!(fans.len(), 2);
+        assert_eq!(fans.len(), 3);
         assert_eq!(fans[0].chip, "hwmon1");
         assert_eq!(fans[0].sensor, "fan1");
         assert_eq!(fans[0].name, "CPU Fan");
@@ -72,5 +70,8 @@ mod tests {
         assert_eq!(fans[1].sensor, "fan2");
         assert_eq!(fans[1].name, "Fan 2");
         assert_eq!(fans[1].rpm, 920);
+
+        assert_eq!(fans[2].chip, "nct6775");
+        assert_eq!(fans[2].rpm, 0);
     }
 }

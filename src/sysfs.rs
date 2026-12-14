@@ -54,6 +54,18 @@ where
     paths
 }
 
+/// Read the driver chip name from `<hwmon>/name`, falling back to the directory name.
+pub fn hwmon_chip_name(hw_dir: &Path) -> String {
+    if let Some(driver) = read_trimmed(&hw_dir.join("name")) {
+        return driver;
+    }
+    hw_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("hwmon")
+        .to_string()
+}
+
 /// Format a byte count using binary IEC units (`KiB`, `MiB`, `GiB`, `TiB`).
 pub fn format_bytes(bytes: u64) -> String {
     const KIB: u64 = 1024;

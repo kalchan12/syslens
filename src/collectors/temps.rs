@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crate::model::{HwmonTemp, TempsReport, ThermalZone};
-use crate::sysfs::{read_i64, read_trimmed, sorted_dir_entries};
+use crate::sysfs::{hwmon_chip_name, read_i64, read_trimmed, sorted_dir_entries};
 
 /// Convert millidegrees Celsius into rounded degrees Celsius (`0.1` precision).
 pub fn millideg_to_celsius(millideg: i64) -> f64 {
@@ -36,11 +36,7 @@ pub fn collect_from(sys_root: &Path) -> Result<TempsReport, String> {
 
     let hwmon_dir = sys_root.join("class/hwmon");
     for hw in sorted_dir_entries(&hwmon_dir, |name, _| name.starts_with("hwmon")) {
-        let chip = hw
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("hwmon")
-            .to_string();
+        let chip = hwmon_chip_name(&hw);
 
         let inputs = sorted_dir_entries(&hw, |name, _| {
             name.starts_with("temp") && name.ends_with("_input")
@@ -103,17 +99,21 @@ mod tests {
         root.write("class/hwmon/hwmon0/temp1_input", "52300\n");
         root.write("class/hwmon/hwmon0/temp1_label", "Package id 0\n");
         root.write("class/hwmon/hwmon0/temp2_input", "41000\n");
+        root.write("class/hwmon/hwmon1/name", "nvme\n");
+        root.write("class/hwmon/hwmon1/temp1_input", "38500\n");
 
         let report = collect_from(root.path()).expect("temps collection succeeds");
         assert_eq!(report.zones.len(), 1);
         assert_eq!(report.zones[0].name, "x86_pkg_temp");
         assert!((report.zones[0].celsius - 48.5).abs() < f64::EPSILON);
 
-        assert_eq!(report.hwmon.len(), 2);
+        assert_eq!(report.hwmon.len(), 3);
         assert_eq!(report.hwmon[0].chip, "hwmon0");
         assert_eq!(report.hwmon[0].sensor, "temp1");
         assert_eq!(report.hwmon[0].label.as_deref(), Some("Package id 0"));
         assert!((report.hwmon[0].celsius - 52.3).abs() < f64::EPSILON);
         assert_eq!(report.hwmon[1].label, None);
+        assert_eq!(report.hwmon[2].chip, "nvme");
+        assert!((report.hwmon[2].celsius - 38.5).abs() < f64::EPSILON);
     }
 }

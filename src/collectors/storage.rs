@@ -14,6 +14,8 @@ pub struct VfsStat {
     pub used: u64,
     pub free: u64,
     pub avail: u64,
+    pub inodes_total: u64,
+    pub inodes_used: u64,
 }
 
 const SKIP_BLOCK_PREFIXES: &[&str] = &["loop", "ram", "dm-", "zram", "nbd", "sr"];
@@ -37,6 +39,8 @@ const PSEUDO_FSTYPES: &[&str] = &[
     "binfmt_misc",
     "autofs",
     "overlay",
+    "squashfs",
+    "iso9660",
 ];
 
 fn disk_bytes(path: &Path) -> u64 {
@@ -54,6 +58,13 @@ fn is_partition_of(entry_name: &str, disk_name: &str) -> bool {
         .strip_prefix(disk_name)
         .and_then(|rest| rest.chars().next())
         .is_some_and(|ch| ch.is_ascii_digit() || ch == 'p')
+}
+
+fn partition_sort_key(part_name: &str, disk_name: &str) -> (u64, String) {
+    let suffix = part_name.strip_prefix(disk_name).unwrap_or(part_name);
+    let digits = suffix.strip_prefix('p').unwrap_or(suffix);
+    let num = digits.parse::<u64>().unwrap_or(u64::MAX);
+    (num, part_name.to_string())
 }
 
 /// Query filesystem capacity via `libc::statvfs`.
@@ -74,11 +85,15 @@ pub fn query_statvfs(path: &Path) -> VfsStat {
             let free = (stat.f_bfree as u64).saturating_mul(frsize);
             let avail = (stat.f_bavail as u64).saturating_mul(frsize);
             let used = total.saturating_sub(free);
+            let inodes_total = stat.f_files as u64;
+            let inodes_used = inodes_total.saturating_sub(stat.f_ffree as u64);
             VfsStat {
                 total,
                 used,
                 free,
                 avail,
+                inodes_total,
+                inodes_used,
             }
         } else {
             VfsStat::default()
@@ -121,8 +136,12 @@ fn collect_disks(block_dir: &Path, mounts: &HashMap<String, String>) -> Vec<Disk
         let size_bytes = disk_bytes(&disk_path);
         let model = read_trimmed(&disk_path.join("device/model"));
 
-        let part_paths =
+        let mut part_paths =
             sorted_dir_entries(&disk_path, |name, _| is_partition_of(name, &disk_name));
+        part_paths.sort_by_key(|p| {
+            let pname = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            partition_sort_key(pname, &disk_name)
+        });
         let mut partitions = Vec::with_capacity(part_paths.len());
         for part_path in part_paths {
             let part_name = part_path
@@ -187,6 +206,9 @@ where
             used_human: format_bytes_short(stat.used),
             avail_human: format_bytes_short(stat.avail),
             use_percent: saturating_pct(stat.used, stat.total),
+            inodes_total: stat.inodes_total,
+            inodes_used: stat.inodes_used,
+            inodes_use_percent: saturating_pct(stat.inodes_used, stat.inodes_total),
         });
     }
 
@@ -229,11 +251,13 @@ mod tests {
         root.write("sys/block/nvme0n1/size", "2097152\n"); // 1 GiB
         root.write("sys/block/nvme0n1/device/model", "Samsung SSD 980\n");
         root.write("sys/block/nvme0n1/nvme0n1p1/size", "1048576\n"); // 512 MiB
+        root.write("sys/block/nvme0n1/nvme0n1p2/size", "524288\n");
+        root.write("sys/block/nvme0n1/nvme0n1p10/size", "524288\n");
         root.write("sys/block/loop0/size", "1024\n"); // virtual device must be skipped
 
         root.write(
             "proc/mounts",
-            "/dev/nvme0n1p1 / ext4 rw,relatime 0 0\ntmpfs /run tmpfs rw 0 0\n",
+            "/dev/nvme0n1p1 / ext4 rw,relatime 0 0\ntmpfs /run tmpfs rw 0 0\n/dev/loop0 /snap/core squashfs ro 0 0\n",
         );
 
         let report = collect_with_vfs(&sys_root, &proc_root, |mnt| {
@@ -243,6 +267,8 @@ mod tests {
                     used: 536_870_912,
                     free: 536_870_912,
                     avail: 500_000_000,
+                    inodes_total: 1000,
+                    inodes_used: 250,
                 }
             } else {
                 VfsStat::default()
@@ -256,13 +282,16 @@ mod tests {
         assert_eq!(disk.size_bytes, 2097152 * 512);
         assert_eq!(disk.size_human, "1.00G");
         assert_eq!(disk.model.as_deref(), Some("Samsung SSD 980"));
-        assert_eq!(disk.partitions.len(), 1);
+        assert_eq!(disk.partitions.len(), 3);
         assert_eq!(disk.partitions[0].name, "nvme0n1p1");
+        assert_eq!(disk.partitions[1].name, "nvme0n1p2");
+        assert_eq!(disk.partitions[2].name, "nvme0n1p10");
         assert_eq!(disk.partitions[0].mount.as_deref(), Some("/"));
 
         assert_eq!(report.filesystems.len(), 1);
         assert_eq!(report.filesystems[0].mount_point, "/");
         assert_eq!(report.filesystems[0].use_percent, 50);
+        assert_eq!(report.filesystems[0].inodes_use_percent, 25);
     }
 
     #[test]
@@ -272,6 +301,7 @@ mod tests {
             used: 400,
             free: 600,
             avail: 550,
+            ..Default::default()
         };
         assert_eq!(stat.total, 1000);
         assert_eq!(stat.used, 400);

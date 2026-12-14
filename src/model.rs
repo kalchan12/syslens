@@ -216,6 +216,12 @@ pub struct FilesystemInfo {
     pub used_human: String,
     pub avail_human: String,
     pub use_percent: u8,
+    #[serde(default)]
+    pub inodes_total: u64,
+    #[serde(default)]
+    pub inodes_used: u64,
+    #[serde(default)]
+    pub inodes_use_percent: u8,
 }
 
 /// Network interfaces, traffic counters, and default gateway.
@@ -334,6 +340,8 @@ pub struct ProcessSummary {
     pub total: usize,
     pub running: u32,
     pub sleeping: u32,
+    #[serde(default)]
+    pub idle: u32,
     pub zombie: u32,
     pub stopped: u32,
     pub top_cpu: Vec<TopCpuProcess>,

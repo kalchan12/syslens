@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 
-/// Pure-Rust Linux hardware, security & diagnostics inspector (`v0.5.0`).
+/// Pure-Rust Linux hardware, security & diagnostics inspector (`v1.0.0`).
 #[derive(Debug, Parser)]
 #[command(name = "syslens", version, about)]
 pub struct Cli {
