@@ -639,11 +639,22 @@ pub fn render_ports(ports: &[ListeningPort], theme: Theme) -> String {
         for p in ports {
             let proto = format!("{:?}", p.protocol).to_lowercase();
             let scope = format!("{:?}", p.exposure).to_lowercase();
+            let svc = p
+                .service
+                .as_deref()
+                .map_or_else(String::new, |s| format!(" ({s})"));
+            let owner = p.user.as_deref().map_or_else(
+                || format!("uid={}", p.uid),
+                |u| format!("user={u} ({})", p.uid),
+            );
             line(
                 &mut out,
                 &format!(
-                    "{:<5} {:<22} port={:<6} scope={:<9} uid={}",
-                    proto, p.local_addr, p.port, scope, p.uid
+                    "{:<5} {:<22} port={:<12} scope={:<9} {owner}",
+                    proto,
+                    p.local_addr,
+                    format!("{}{svc}", p.port),
+                    scope,
                 ),
                 theme,
             );
@@ -861,6 +872,8 @@ pub fn render_security(sec: &SecurityReport, theme: Theme) -> String {
         theme,
     );
     kv(&mut out, "SELinux", &sec.selinux, theme);
+    kv_opt(&mut out, "LSM Stack", sec.lsm_stack.as_deref(), theme);
+    kv_opt(&mut out, "Lockdown", sec.lockdown.as_deref(), theme);
     kv(&mut out, "Secure Boot", &sec.secure_boot, theme);
     kv(
         &mut out,
@@ -872,6 +885,62 @@ pub fn render_security(sec: &SecurityReport, theme: Theme) -> String {
         ),
         theme,
     );
+    let mut sysctls = Vec::new();
+    if let Some(v) = sec.kptr_restrict {
+        sysctls.push(format!("kptr={v}"));
+    }
+    if let Some(v) = sec.dmesg_restrict {
+        sysctls.push(format!("dmesg={v}"));
+    }
+    if let Some(v) = sec.unprivileged_bpf_disabled {
+        sysctls.push(format!("bpf_dis={v}"));
+    }
+    if let Some(v) = sec.protected_symlinks {
+        sysctls.push(format!("sym={v}"));
+    }
+    if let Some(v) = sec.protected_hardlinks {
+        sysctls.push(format!("hard={v}"));
+    }
+    if !sysctls.is_empty() {
+        kv(&mut out, "Kernel Sysctls", &sysctls.join(" "), theme);
+    }
+    if sec.ssh.config_readable {
+        let root_login = sec.ssh.permit_root_login.as_deref().unwrap_or("default");
+        let pass_auth = sec
+            .ssh
+            .password_authentication
+            .as_deref()
+            .unwrap_or("default");
+        kv(
+            &mut out,
+            "SSH Posture",
+            &format!("PermitRootLogin={root_login}, PasswordAuth={pass_auth}"),
+            theme,
+        );
+    }
+    if !sec.cpu_vulnerabilities.is_empty() {
+        let total = sec.cpu_vulnerabilities.len();
+        let mitigated = sec
+            .cpu_vulnerabilities
+            .iter()
+            .filter(|v| v.mitigated)
+            .count();
+        let unmitigated: Vec<&str> = sec
+            .cpu_vulnerabilities
+            .iter()
+            .filter(|v| !v.mitigated)
+            .map(|v| v.name.as_str())
+            .collect();
+        let summary = if unmitigated.is_empty() {
+            format!("{mitigated}/{total} mitigated or not affected")
+        } else {
+            format!(
+                "{mitigated}/{total} mitigated (vulnerable: {})",
+                unmitigated.join(", ")
+            )
+        };
+        kv(&mut out, "CPU Mitigations", &summary, theme);
+    }
     kv(
         &mut out,
         "Reboot Required",

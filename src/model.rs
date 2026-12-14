@@ -425,6 +425,10 @@ pub struct ListeningPort {
     pub exposure: PortExposure,
     pub uid: u32,
     pub inode: u64,
+    #[serde(default)]
+    pub user: Option<String>,
+    #[serde(default)]
+    pub service: Option<String>,
 }
 
 /// Readable OpenSSH daemon posture summary.
@@ -444,20 +448,44 @@ pub struct FirewallStatus {
     pub state: String,
 }
 
+/// CPU speculative-execution / hardware vulnerability status from sysfs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CpuVulnerability {
+    pub name: String,
+    pub status: String,
+    pub mitigated: bool,
+}
+
 /// Host security and hardening posture collected without root privileges.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecurityReport {
     pub aslr_level: Option<u8>,
     pub aslr: String,
     pub ptrace_scope: Option<u8>,
+    #[serde(default)]
+    pub kptr_restrict: Option<u8>,
+    #[serde(default)]
+    pub dmesg_restrict: Option<u8>,
+    #[serde(default)]
+    pub unprivileged_bpf_disabled: Option<u8>,
+    #[serde(default)]
+    pub protected_symlinks: Option<u8>,
+    #[serde(default)]
+    pub protected_hardlinks: Option<u8>,
     pub apparmor_enabled: bool,
     pub apparmor_profiles: Option<usize>,
     pub selinux: String,
+    #[serde(default)]
+    pub lsm_stack: Option<String>,
+    #[serde(default)]
+    pub lockdown: Option<String>,
     pub secure_boot: String,
     pub reboot_required: bool,
     pub failed_systemd_units: Option<Vec<String>>,
     pub ssh: SshPosture,
     pub firewall: FirewallStatus,
+    #[serde(default)]
+    pub cpu_vulnerabilities: Vec<CpuVulnerability>,
 }
 
 /// Severity level for `doctor` / `audit` findings.

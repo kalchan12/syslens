@@ -1,4 +1,4 @@
-use crate::model::{AuditFinding, AuditReport, PortExposure, Severity, SystemReport};
+use crate::model::{AuditFinding, AuditReport, PortExposure, PortProtocol, Severity, SystemReport};
 
 fn push_finding(
     findings: &mut Vec<AuditFinding>,
@@ -374,6 +374,93 @@ fn check_security_posture(report: &SystemReport, findings: &mut Vec<AuditFinding
                 Some("Disable password auth and use SSH keys (`PasswordAuthentication no`)."),
             );
         }
+        let root_ok = matches!(
+            sec.ssh.permit_root_login.as_deref(),
+            Some("no" | "prohibit-password" | "without-password")
+        );
+        let pass_ok = sec.ssh.password_authentication.as_deref() == Some("no");
+        if root_ok && pass_ok {
+            push_finding(
+                findings,
+                "security.ssh_hardening",
+                Severity::Ok,
+                "SSH daemon config enforces key-based auth without root password login",
+                None,
+            );
+        }
+    }
+
+    let mut weak_sysctls = Vec::new();
+    let mut checked_sysctls = 0usize;
+    for (name, val, rec) in [
+        ("kernel.kptr_restrict", sec.kptr_restrict, 1u8),
+        ("kernel.dmesg_restrict", sec.dmesg_restrict, 1u8),
+        (
+            "kernel.unprivileged_bpf_disabled",
+            sec.unprivileged_bpf_disabled,
+            1u8,
+        ),
+        ("fs.protected_symlinks", sec.protected_symlinks, 1u8),
+        ("fs.protected_hardlinks", sec.protected_hardlinks, 1u8),
+    ] {
+        if let Some(v) = val {
+            checked_sysctls += 1;
+            if v < rec {
+                weak_sysctls.push(format!("{name}={v}"));
+            }
+        }
+    }
+    if checked_sysctls > 0 {
+        if weak_sysctls.is_empty() {
+            push_finding(
+                findings,
+                "security.kernel_sysctls",
+                Severity::Ok,
+                format!("Kernel hardening sysctls enabled ({checked_sysctls}/{checked_sysctls})"),
+                None,
+            );
+        } else {
+            push_finding(
+                findings,
+                "security.kernel_sysctls",
+                Severity::Warn,
+                format!("Permissive kernel sysctl(s): {}", weak_sysctls.join(", ")),
+                Some("Restrict kptr/dmesg/unprivileged BPF and enable symlink/hardlink protections via sysctl."),
+            );
+        }
+    }
+
+    if !sec.cpu_vulnerabilities.is_empty() {
+        let unmitigated: Vec<&str> = sec
+            .cpu_vulnerabilities
+            .iter()
+            .filter(|v| !v.mitigated)
+            .map(|v| v.name.as_str())
+            .collect();
+        if unmitigated.is_empty() {
+            push_finding(
+                findings,
+                "security.cpu_mitigations",
+                Severity::Ok,
+                format!(
+                    "CPU hardware vulnerabilities mitigated ({}/{})",
+                    sec.cpu_vulnerabilities.len(),
+                    sec.cpu_vulnerabilities.len()
+                ),
+                None,
+            );
+        } else {
+            push_finding(
+                findings,
+                "security.cpu_mitigations",
+                Severity::Warn,
+                format!(
+                    "Unmitigated CPU vulnerability status: {}",
+                    unmitigated.join(", ")
+                ),
+                Some("Ensure CPU microcode updates and kernel mitigations are installed/enabled."),
+            );
+        }
     }
 
     if sec.firewall.state == "active"
@@ -401,23 +488,45 @@ fn check_security_posture(report: &SystemReport, findings: &mut Vec<AuditFinding
         );
     }
 
-    let wildcard_ports: Vec<String> = report
+    let mut exposed_services = Vec::new();
+    let mut benign_udp = 0usize;
+    for p in report
         .ports
         .iter()
         .filter(|p| p.exposure == PortExposure::Wildcard)
-        .map(|p| format!("{:?}:{}", p.protocol, p.port).to_lowercase())
-        .collect();
-    if !wildcard_ports.is_empty() {
+    {
+        let is_udp = matches!(p.protocol, PortProtocol::Udp | PortProtocol::Udp6);
+        let is_benign_udp =
+            is_udp && (p.port == 67 || p.port == 68 || p.port == 5353 || p.port >= 32768);
+        if is_benign_udp {
+            benign_udp += 1;
+        } else {
+            let mut label = format!("{:?}:{}", p.protocol, p.port).to_lowercase();
+            if let Some(svc) = &p.service {
+                label.push_str(&format!("({svc})"));
+            }
+            exposed_services.push(label);
+        }
+    }
+    if !exposed_services.is_empty() {
         push_finding(
             findings,
             "network.wildcard_ports",
             Severity::Warn,
             format!(
-                "{} wildcard-bound listening port(s): {}",
-                wildcard_ports.len(),
-                wildcard_ports.join(", ")
+                "{} wildcard-bound service port(s): {}",
+                exposed_services.len(),
+                exposed_services.join(", ")
             ),
             Some("Verify exposed services or bind local-only daemons to 127.0.0.1 / ::1."),
+        );
+    } else if benign_udp > 0 {
+        push_finding(
+            findings,
+            "network.wildcard_ports",
+            Severity::Ok,
+            format!("No exposed TCP/service wildcard ports ({benign_udp} mDNS/DHCP/ephemeral UDP socket(s))"),
+            None,
         );
     }
 }
@@ -490,6 +599,8 @@ mod tests {
                 exposure: PortExposure::Wildcard,
                 uid: 0,
                 inode: 1,
+                service: Some("ssh".into()),
+                ..Default::default()
             }],
             ..Default::default()
         };
@@ -572,5 +683,69 @@ mod tests {
             .findings
             .iter()
             .any(|f| f.check == "storage.inodes" && f.severity == Severity::Critical));
+    }
+
+    #[test]
+    fn test_audit_kernel_sysctls_cpu_mitigations_and_benign_udp() {
+        use crate::model::CpuVulnerability;
+
+        let report = SystemReport {
+            security: SecurityReport {
+                aslr_level: Some(2),
+                ptrace_scope: Some(1),
+                apparmor_enabled: true,
+                secure_boot: "enabled".into(),
+                kptr_restrict: Some(0),
+                dmesg_restrict: Some(1),
+                unprivileged_bpf_disabled: Some(2),
+                protected_symlinks: Some(1),
+                protected_hardlinks: Some(1),
+                ssh: SshPosture {
+                    config_readable: true,
+                    permit_root_login: Some("no".into()),
+                    password_authentication: Some("no".into()),
+                    ..Default::default()
+                },
+                firewall: FirewallStatus {
+                    backend: Some("nftables".into()),
+                    state: "active".into(),
+                },
+                cpu_vulnerabilities: vec![CpuVulnerability {
+                    name: "spectre_v2".into(),
+                    status: "Vulnerable".into(),
+                    mitigated: false,
+                }],
+                ..Default::default()
+            },
+            ports: vec![ListeningPort {
+                protocol: PortProtocol::Udp,
+                local_addr: "0.0.0.0".into(),
+                port: 5353,
+                exposure: PortExposure::Wildcard,
+                uid: 110,
+                inode: 1,
+                service: Some("mdns".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let audit = evaluate(&report);
+        assert!(audit
+            .findings
+            .iter()
+            .any(|f| f.check == "security.kernel_sysctls" && f.severity == Severity::Warn));
+        assert!(audit
+            .findings
+            .iter()
+            .any(|f| f.check == "security.cpu_mitigations" && f.severity == Severity::Warn));
+        assert!(audit
+            .findings
+            .iter()
+            .any(|f| f.check == "security.ssh_hardening" && f.severity == Severity::Ok));
+        assert!(audit
+            .findings
+            .iter()
+            .any(|f| f.check == "network.wildcard_ports" && f.severity == Severity::Ok));
     }
 }

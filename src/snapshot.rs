@@ -493,6 +493,7 @@ mod tests {
             exposure: PortExposure::Wildcard,
             uid: 0,
             inode: 1,
+            ..Default::default()
         });
         new.security.aslr_level = Some(0);
         new.security.aslr = "disabled".into();

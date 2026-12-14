@@ -1,8 +1,62 @@
+use std::collections::HashMap;
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 
 use crate::model::{ListeningPort, PortExposure, PortProtocol};
+
+fn well_known_service(port: u16) -> Option<&'static str> {
+    match port {
+        21 => Some("ftp"),
+        22 => Some("ssh"),
+        23 => Some("telnet"),
+        25 => Some("smtp"),
+        53 => Some("dns"),
+        67 | 68 => Some("dhcp"),
+        80 => Some("http"),
+        111 => Some("rpcbind"),
+        123 => Some("ntp"),
+        139 | 445 => Some("smb"),
+        143 => Some("imap"),
+        443 => Some("https"),
+        514 => Some("syslog"),
+        631 => Some("ipp"),
+        993 => Some("imaps"),
+        995 => Some("pop3s"),
+        1433 => Some("mssql"),
+        2049 => Some("nfs"),
+        2375 | 2376 => Some("docker"),
+        3306 => Some("mysql"),
+        3389 => Some("rdp"),
+        5353 => Some("mdns"),
+        5432 => Some("postgresql"),
+        5900 => Some("vnc"),
+        6379 => Some("redis"),
+        6443 => Some("k8s-api"),
+        8080 | 8443 => Some("http-alt"),
+        9090 => Some("prometheus"),
+        27017 => Some("mongodb"),
+        _ => None,
+    }
+}
+
+fn parse_passwd_uids(etc_root: &Path) -> HashMap<u32, String> {
+    let Ok(content) = fs::read_to_string(etc_root.join("passwd")) else {
+        return HashMap::new();
+    };
+    let mut map = HashMap::new();
+    for line in content.lines() {
+        let mut fields = line.split(':');
+        let (Some(user), Some(_), Some(uid_str)) = (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        if let Ok(uid) = uid_str.parse::<u32>() {
+            map.insert(uid, user.to_string());
+        }
+    }
+    map
+}
 
 fn decode_ipv4(hex: &str) -> Option<IpAddr> {
     if hex.len() != 8 {
@@ -93,14 +147,16 @@ pub fn parse_proc_net_sockets(content: &str, protocol: PortProtocol) -> Vec<List
             exposure: classify_exposure(ip),
             uid,
             inode,
+            user: None,
+            service: well_known_service(port).map(str::to_string),
         });
     }
 
     ports
 }
 
-/// Collect listening TCP/UDP sockets natively from `<proc_root>/net/*`.
-pub fn collect_from(proc_root: &Path) -> Result<Vec<ListeningPort>, String> {
+/// Collect listening TCP/UDP sockets natively from `<proc_root>/net/*` and resolve UIDs via `<etc_root>/passwd`.
+pub fn collect_with_etc(proc_root: &Path, etc_root: &Path) -> Result<Vec<ListeningPort>, String> {
     let sources = [
         ("net/tcp", PortProtocol::Tcp),
         ("net/tcp6", PortProtocol::Tcp6),
@@ -108,11 +164,16 @@ pub fn collect_from(proc_root: &Path) -> Result<Vec<ListeningPort>, String> {
         ("net/udp6", PortProtocol::Udp6),
     ];
 
+    let users = parse_passwd_uids(etc_root);
     let mut all = Vec::new();
     for (rel, proto) in sources {
         if let Ok(content) = fs::read_to_string(proc_root.join(rel)) {
             all.extend(parse_proc_net_sockets(&content, proto));
         }
+    }
+
+    for entry in &mut all {
+        entry.user = users.get(&entry.uid).cloned();
     }
 
     all.sort_by(|a, b| {
@@ -128,9 +189,14 @@ pub fn collect_from(proc_root: &Path) -> Result<Vec<ListeningPort>, String> {
     Ok(all)
 }
 
-/// Collect listening TCP/UDP sockets from `/proc/net/*`.
+/// Collect listening TCP/UDP sockets natively from `<proc_root>/net/*`.
+pub fn collect_from(proc_root: &Path) -> Result<Vec<ListeningPort>, String> {
+    collect_with_etc(proc_root, Path::new("/nonexistent"))
+}
+
+/// Collect listening TCP/UDP sockets from `/proc/net/*` and `/etc/passwd`.
 pub fn collect() -> Result<Vec<ListeningPort>, String> {
-    collect_from(Path::new("/proc"))
+    collect_with_etc(Path::new("/proc"), Path::new("/etc"))
 }
 
 #[cfg(test)]
@@ -165,13 +231,17 @@ mod tests {
 ",
         );
 
-        let ports = collect_from(root.path()).expect("ports collection succeeds");
+        root.write("etc/passwd", "root:x:0:0:root:/root:/bin/bash\n");
+        let ports = collect_with_etc(root.path(), &root.path().join("etc"))
+            .expect("ports collection succeeds");
         assert_eq!(ports.len(), 4);
 
         // Sorted by port ascending: 22 (SSH), 68 (UDP), 631 (IPP), 5353 (TCP6)
         assert_eq!(ports[0].port, 22);
         assert_eq!(ports[0].protocol, PortProtocol::Tcp);
         assert_eq!(ports[0].exposure, PortExposure::Wildcard);
+        assert_eq!(ports[0].user.as_deref(), Some("root"));
+        assert_eq!(ports[0].service.as_deref(), Some("ssh"));
 
         assert_eq!(ports[1].port, 68);
         assert_eq!(ports[1].protocol, PortProtocol::Udp);

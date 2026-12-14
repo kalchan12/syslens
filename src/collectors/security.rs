@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use crate::model::{FirewallStatus, SecurityReport, SshPosture};
+use crate::model::{CpuVulnerability, FirewallStatus, SecurityReport, SshPosture};
 use crate::sysfs::{read_trimmed, read_u64, sorted_dir_entries};
 
 fn collect_aslr(proc_root: &Path) -> (Option<u8>, String) {
@@ -126,16 +126,20 @@ fn collect_ssh_posture(etc_root: &Path) -> SshPosture {
     posture
 }
 
-fn collect_firewall(etc_root: &Path, probe_cmds: bool) -> FirewallStatus {
+fn collect_firewall(sys_root: &Path, etc_root: &Path, probe_cmds: bool) -> FirewallStatus {
+    let mut inactive_ufw = false;
     let ufw_conf = etc_root.join("ufw/ufw.conf");
     if let Ok(content) = fs::read_to_string(&ufw_conf) {
         let enabled = content
             .lines()
             .any(|l| l.trim().eq_ignore_ascii_case("ENABLED=yes"));
-        return FirewallStatus {
-            backend: Some("ufw".into()),
-            state: if enabled { "active" } else { "inactive" }.into(),
-        };
+        if enabled {
+            return FirewallStatus {
+                backend: Some("ufw".into()),
+                state: "active".into(),
+            };
+        }
+        inactive_ufw = true;
     }
 
     if probe_cmds {
@@ -153,9 +157,21 @@ fn collect_firewall(etc_root: &Path, probe_cmds: bool) -> FirewallStatus {
     }
 
     if etc_root.join("nftables.conf").is_file() {
+        let state = if sys_root.join("module/nf_tables").is_dir() {
+            "active"
+        } else {
+            "configured"
+        };
         return FirewallStatus {
             backend: Some("nftables".into()),
-            state: "configured".into(),
+            state: state.into(),
+        };
+    }
+
+    if inactive_ufw {
+        return FirewallStatus {
+            backend: Some("ufw".into()),
+            state: "inactive".into(),
         };
     }
 
@@ -163,6 +179,42 @@ fn collect_firewall(etc_root: &Path, probe_cmds: bool) -> FirewallStatus {
         backend: None,
         state: "not_detected".into(),
     }
+}
+
+fn collect_lockdown(sys_root: &Path) -> Option<String> {
+    let raw = read_trimmed(&sys_root.join("kernel/security/lockdown"))?;
+    for tok in raw.split_whitespace() {
+        if let Some(inner) = tok.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            return Some(inner.to_string());
+        }
+    }
+    Some(raw)
+}
+
+fn collect_cpu_vulnerabilities(sys_root: &Path) -> Vec<CpuVulnerability> {
+    let vuln_dir = sys_root.join("devices/system/cpu/vulnerabilities");
+    let entries = sorted_dir_entries(&vuln_dir, |_, p| p.is_file());
+    let mut vulns = Vec::with_capacity(entries.len());
+    for path in entries {
+        let Some(name) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_string)
+        else {
+            continue;
+        };
+        let Some(status) = read_trimmed(&path) else {
+            continue;
+        };
+        let lower = status.to_ascii_lowercase();
+        let mitigated = lower.starts_with("mitigation") || lower.starts_with("not affected");
+        vulns.push(CpuVulnerability {
+            name,
+            status,
+            mitigated,
+        });
+    }
+    vulns
 }
 
 /// Collect unprivileged host security posture under custom root paths.
@@ -175,6 +227,14 @@ pub fn collect_from(
 ) -> Result<SecurityReport, String> {
     let (aslr_level, aslr) = collect_aslr(proc_root);
     let ptrace_scope = read_u64(&proc_root.join("sys/kernel/yama/ptrace_scope")).map(|v| v as u8);
+    let kptr_restrict = read_u64(&proc_root.join("sys/kernel/kptr_restrict")).map(|v| v as u8);
+    let dmesg_restrict = read_u64(&proc_root.join("sys/kernel/dmesg_restrict")).map(|v| v as u8);
+    let unprivileged_bpf_disabled =
+        read_u64(&proc_root.join("sys/kernel/unprivileged_bpf_disabled")).map(|v| v as u8);
+    let protected_symlinks =
+        read_u64(&proc_root.join("sys/fs/protected_symlinks")).map(|v| v as u8);
+    let protected_hardlinks =
+        read_u64(&proc_root.join("sys/fs/protected_hardlinks")).map(|v| v as u8);
 
     let apparmor_dir = sys_root.join("kernel/security/apparmor");
     let apparmor_enabled = apparmor_dir.is_dir();
@@ -187,25 +247,36 @@ pub fn collect_from(
     };
 
     let selinux = collect_selinux(sys_root, probe_cmds);
+    let lsm_stack = read_trimmed(&sys_root.join("kernel/security/lsm"));
+    let lockdown = collect_lockdown(sys_root);
     let secure_boot = collect_secure_boot(sys_root);
     let reboot_required =
         root.join("var/run/reboot-required").exists() || root.join("run/reboot-required").exists();
     let failed_systemd_units = collect_failed_systemd_units(root, probe_cmds);
     let ssh = collect_ssh_posture(etc_root);
-    let firewall = collect_firewall(etc_root, probe_cmds);
+    let firewall = collect_firewall(sys_root, etc_root, probe_cmds);
+    let cpu_vulnerabilities = collect_cpu_vulnerabilities(sys_root);
 
     Ok(SecurityReport {
         aslr_level,
         aslr,
         ptrace_scope,
+        kptr_restrict,
+        dmesg_restrict,
+        unprivileged_bpf_disabled,
+        protected_symlinks,
+        protected_hardlinks,
         apparmor_enabled,
         apparmor_profiles,
         selinux,
+        lsm_stack,
+        lockdown,
         secure_boot,
         reboot_required,
         failed_systemd_units,
         ssh,
         firewall,
+        cpu_vulnerabilities,
     })
 }
 
@@ -234,7 +305,28 @@ mod tests {
 
         root.write("proc/sys/kernel/randomize_va_space", "2\n");
         root.write("proc/sys/kernel/yama/ptrace_scope", "1\n");
+        root.write("proc/sys/kernel/kptr_restrict", "1\n");
+        root.write("proc/sys/kernel/dmesg_restrict", "1\n");
+        root.write("proc/sys/kernel/unprivileged_bpf_disabled", "2\n");
+        root.write("proc/sys/fs/protected_symlinks", "1\n");
+        root.write("proc/sys/fs/protected_hardlinks", "1\n");
         root.write("sys/kernel/security/apparmor/profiles", "usr.bin.foo\n");
+        root.write(
+            "sys/kernel/security/lsm",
+            "lockdown,capability,yama,apparmor\n",
+        );
+        root.write(
+            "sys/kernel/security/lockdown",
+            "[none] integrity confidentiality\n",
+        );
+        root.write(
+            "sys/devices/system/cpu/vulnerabilities/meltdown",
+            "Not affected\n",
+        );
+        root.write(
+            "sys/devices/system/cpu/vulnerabilities/spectre_v2",
+            "Vulnerable: eIBRS\n",
+        );
         fs::write(
             sys_root
                 .join("firmware/efi/efivars")
@@ -278,5 +370,18 @@ mod tests {
         assert_eq!(sec.ssh.password_authentication.as_deref(), Some("no"));
         assert_eq!(sec.firewall.backend.as_deref(), Some("ufw"));
         assert_eq!(sec.firewall.state, "active");
+        assert_eq!(sec.kptr_restrict, Some(1));
+        assert_eq!(sec.dmesg_restrict, Some(1));
+        assert_eq!(sec.unprivileged_bpf_disabled, Some(2));
+        assert_eq!(sec.protected_symlinks, Some(1));
+        assert_eq!(sec.protected_hardlinks, Some(1));
+        assert_eq!(sec.lockdown.as_deref(), Some("none"));
+        assert_eq!(
+            sec.lsm_stack.as_deref(),
+            Some("lockdown,capability,yama,apparmor")
+        );
+        assert_eq!(sec.cpu_vulnerabilities.len(), 2);
+        assert!(sec.cpu_vulnerabilities[0].mitigated);
+        assert!(!sec.cpu_vulnerabilities[1].mitigated);
     }
 }
