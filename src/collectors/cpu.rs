@@ -73,8 +73,19 @@ fn parse_cpuinfo(content: &str, report: &mut CpuReport) {
 
         match key {
             "processor" => logical += 1,
-            "model name" if report.model.is_none() => report.model = Some(val.to_string()),
+            "model name" | "Model" | "Hardware" if report.model.is_none() => {
+                report.model = Some(val.to_string())
+            }
             "vendor_id" if report.vendor.is_none() => report.vendor = Some(val.to_string()),
+            "CPU implementer" if report.vendor.is_none() => {
+                let mapped = match val {
+                    "0x41" => "ARM",
+                    "0x51" => "Qualcomm",
+                    "0x61" => "Apple",
+                    _ => val,
+                };
+                report.vendor = Some(mapped.to_string());
+            }
             "cache size" if report.cache_size.is_none() => {
                 report.cache_size = Some(val.to_string())
             }
@@ -83,7 +94,7 @@ fn parse_cpuinfo(content: &str, report: &mut CpuReport) {
                     report.mhz = Some(mhz.round() as u64);
                 }
             }
-            "flags" if report.flags.is_empty() => {
+            "flags" | "Features" if report.flags.is_empty() => {
                 report.flags = val.split_whitespace().map(str::to_string).collect();
             }
             "physical id" => current_phys_id = Some(val.to_string()),
@@ -103,7 +114,7 @@ fn parse_cpuinfo(content: &str, report: &mut CpuReport) {
     };
 }
 
-fn collect_per_core_mhz(sys_root: &Path) -> Vec<u64> {
+fn collect_cpufreq_meta(sys_root: &Path, report: &mut CpuReport) {
     let cpu_dir = sys_root.join("devices/system/cpu");
     let mut cpu_dirs = sorted_dir_entries(&cpu_dir, |name, path| {
         path.is_dir()
@@ -120,10 +131,18 @@ fn collect_per_core_mhz(sys_root: &Path) -> Vec<u64> {
             .unwrap_or(u32::MAX)
     });
 
-    cpu_dirs
-        .into_iter()
+    report.per_core_mhz = cpu_dirs
+        .iter()
         .filter_map(|dir| read_u64(&dir.join("cpufreq/scaling_cur_freq")).map(|khz| khz / 1000))
-        .collect()
+        .collect();
+
+    if let Some(first) = cpu_dirs.first() {
+        let cf = first.join("cpufreq");
+        report.min_mhz = read_u64(&cf.join("cpuinfo_min_freq")).map(|k| k / 1000);
+        report.max_mhz = read_u64(&cf.join("cpuinfo_max_freq")).map(|k| k / 1000);
+        report.governor = read_trimmed(&cf.join("scaling_governor"));
+        report.scaling_driver = read_trimmed(&cf.join("scaling_driver"));
+    }
 }
 
 fn read_loadavg(proc_root: &Path) -> (f64, f64, f64) {
@@ -150,7 +169,7 @@ pub fn collect_with_prev_sample(
         parse_cpuinfo(&cpuinfo, &mut report);
     }
 
-    report.per_core_mhz = collect_per_core_mhz(sys_root);
+    collect_cpufreq_meta(sys_root, &mut report);
     if report.mhz.is_none() && !report.per_core_mhz.is_empty() {
         report.mhz = Some(report.per_core_mhz[0]);
     }
@@ -258,6 +277,22 @@ flags\t\t: fpu vme sse avx2 vmx
             "2300000\n",
         );
         root.write(
+            "sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_min_freq",
+            "400000\n",
+        );
+        root.write(
+            "sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq",
+            "4700000\n",
+        );
+        root.write(
+            "sys/devices/system/cpu/cpu0/cpufreq/scaling_governor",
+            "powersave\n",
+        );
+        root.write(
+            "sys/devices/system/cpu/cpu0/cpufreq/scaling_driver",
+            "intel_pstate\n",
+        );
+        root.write(
             "sys/devices/system/cpu/cpu1/cpufreq/scaling_cur_freq",
             "2400000\n",
         );
@@ -269,6 +304,10 @@ flags\t\t: fpu vme sse avx2 vmx
         assert_eq!(report.logical_cores, 2);
         assert_eq!(report.physical_cores, 1);
         assert_eq!(report.per_core_mhz, vec![2300, 2400]);
+        assert_eq!(report.min_mhz, Some(400));
+        assert_eq!(report.max_mhz, Some(4700));
+        assert_eq!(report.governor.as_deref(), Some("powersave"));
+        assert_eq!(report.scaling_driver.as_deref(), Some("intel_pstate"));
         assert!((report.load_avg_1m - 0.42).abs() < f64::EPSILON);
         assert_eq!(report.flags, vec!["fpu", "vme", "sse", "avx2", "vmx"]);
         assert_eq!(report.usage_percent, Some(0));

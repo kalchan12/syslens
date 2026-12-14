@@ -64,8 +64,10 @@ pub fn collect_from(sys_root: &Path, pci_devices: &[PciDevice]) -> Result<Vec<Gp
             device_id: read_trimmed(&dev_dir.join("device")),
             driver,
             vram_mb,
-            link_speed: read_trimmed(&dev_dir.join("current_link_speed")),
-            link_width: read_trimmed(&dev_dir.join("current_link_width")),
+            link_speed: read_trimmed(&dev_dir.join("current_link_speed"))
+                .filter(|s| !s.eq_ignore_ascii_case("unknown")),
+            link_width: read_trimmed(&dev_dir.join("current_link_width"))
+                .filter(|w| !w.eq_ignore_ascii_case("unknown") && w != "0" && w != "255"),
         };
 
         if let Some(s) = slot {
@@ -180,6 +182,7 @@ mod tests {
             class_id: 0x030000,
             class_name: "VGA compatible controller".into(),
             description: "VGA compatible controller: AMD Radeon RX 6700 XT".into(),
+            driver: Some("amdgpu".into()),
             link_speed: Some("16.0 GT/s PCIe".into()),
             link_width: Some("16".into()),
         }];

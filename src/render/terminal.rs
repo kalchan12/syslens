@@ -352,6 +352,16 @@ pub fn render_cpu(cpu: &CpuReport, theme: Theme) -> String {
             theme,
         );
     }
+    if let (Some(min), Some(max)) = (cpu.min_mhz, cpu.max_mhz) {
+        kv(&mut out, "Clock Range", &format!("{min}–{max} MHz"), theme);
+    }
+    if let Some(gov) = &cpu.governor {
+        let drv = cpu
+            .scaling_driver
+            .as_deref()
+            .map_or_else(String::new, |d| format!(" ({d})"));
+        kv(&mut out, "Governor", &format!("{gov}{drv}"), theme);
+    }
     kv_opt(&mut out, "Cache", cpu.cache_size.as_deref(), theme);
     const KEY_FLAGS: &[&str] = &["vmx", "svm", "avx2", "avx512f", "aes", "sha_ni", "neon"];
     let notable: Vec<&str> = KEY_FLAGS
@@ -509,11 +519,16 @@ pub fn render_storage(storage: &StorageReport, theme: Theme) -> String {
     let mut out = String::new();
     box_start(&mut out, "Storage & Filesystems", theme);
     for disk in &storage.disks {
+        let media = disk
+            .media_type
+            .as_deref()
+            .map_or_else(String::new, |m| format!(" [{m}]"));
+        let rem = if disk.removable { " (removable)" } else { "" };
         kv(
             &mut out,
             &format!("/dev/{}", disk.name),
             &format!(
-                "{}  {}",
+                "{}{media}{rem}  {}",
                 disk.size_human,
                 disk.model.as_deref().unwrap_or("")
             ),
@@ -562,6 +577,13 @@ pub fn render_network(net: &NetworkReport, theme: Theme) -> String {
             .duplex
             .as_deref()
             .map_or_else(String::new, |d| format!(" ({d})"));
+        let kind = iface
+            .kind
+            .as_deref()
+            .map_or_else(String::new, |k| format!(" [{k}]"));
+        let mtu = iface
+            .mtu
+            .map_or_else(String::new, |m| format!(" | mtu={m}"));
         let traffic = format!(
             "rx={} tx={}",
             format_bytes_short(iface.rx_bytes),
@@ -571,12 +593,24 @@ pub fn render_network(net: &NetworkReport, theme: Theme) -> String {
             &mut out,
             &iface.name,
             &format!(
-                "{} | mac={} | speed={speed}{duplex} | {traffic}",
+                "{}{kind} | mac={} | speed={speed}{duplex}{mtu} | {traffic}",
                 iface.operstate,
                 iface.mac_address.as_deref().unwrap_or("?"),
             ),
             theme,
         );
+        if !iface.ipv4_addrs.is_empty() {
+            kv(&mut out, "  IPv4", &iface.ipv4_addrs.join(", "), theme);
+        }
+        if !iface.ipv6_addrs.is_empty() {
+            let shown: Vec<&str> = iface
+                .ipv6_addrs
+                .iter()
+                .take(2)
+                .map(String::as_str)
+                .collect();
+            kv(&mut out, "  IPv6", &shown.join(", "), theme);
+        }
     }
     if let Some(gw) = &net.default_gateway {
         kv(
@@ -588,6 +622,9 @@ pub fn render_network(net: &NetworkReport, theme: Theme) -> String {
             ),
             theme,
         );
+    }
+    if !net.dns_servers.is_empty() {
+        kv(&mut out, "DNS Servers", &net.dns_servers.join(", "), theme);
     }
     box_end(&mut out, theme);
     out
@@ -637,6 +674,12 @@ pub fn render_power(power: &PowerReport, theme: Theme) -> String {
         }
         if let Some(tech) = &b.technology {
             details.push(tech.clone());
+        }
+        if let Some(health) = b.health_percent {
+            details.push(format!("health {health}%"));
+        }
+        if let Some(cycles) = b.cycle_count {
+            details.push(format!("{cycles} cycles"));
         }
         if let Some(model) = &b.model {
             details.push(model.clone());
@@ -708,10 +751,14 @@ pub fn render_usb(usb: &[UsbDevice], theme: Theme) -> String {
             .speed_mbps
             .as_deref()
             .map_or_else(String::new, |s| format!(" ({s} Mbps)"));
+        let ver = u
+            .usb_version
+            .as_deref()
+            .map_or_else(String::new, |v| format!(" [USB {v}]"));
         line(
             &mut out,
             &format!(
-                "Bus {} Dev {}  {}:{}  {}{spd}",
+                "Bus {} Dev {}  {}:{}  {}{spd}{ver}",
                 u.bus, u.device, u.vendor_id, u.product_id, u.description
             ),
             theme,
@@ -725,6 +772,10 @@ pub fn render_pci(pci: &[PciDevice], theme: Theme) -> String {
     let mut out = String::new();
     box_start(&mut out, "PCI Devices", theme);
     for p in pci {
+        let drv = p
+            .driver
+            .as_deref()
+            .map_or_else(String::new, |d| format!(" ({d})"));
         let link = match (&p.link_speed, &p.link_width) {
             (Some(s), Some(w)) => format!(" [{s} x{w}]"),
             (Some(s), None) => format!(" [{s}]"),
@@ -732,7 +783,7 @@ pub fn render_pci(pci: &[PciDevice], theme: Theme) -> String {
         };
         line(
             &mut out,
-            &format!("{}  {}{link}", p.slot, p.description),
+            &format!("{}  {}{drv}{link}", p.slot, p.description),
             theme,
         );
     }

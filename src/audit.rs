@@ -198,6 +198,17 @@ fn check_storage_power_and_procs(report: &SystemReport, findings: &mut Vec<Audit
                 );
             }
         }
+        if let Some(health) = bat.health_percent {
+            if health < 50 {
+                push_finding(
+                    findings,
+                    "power.battery_health",
+                    Severity::Warn,
+                    format!("Battery {} health degraded: {health}%", bat.name),
+                    Some("Consider recalibrating or replacing the battery."),
+                );
+            }
+        }
     }
 
     if report.processes.zombie > 0 {

@@ -135,6 +135,19 @@ fn collect_disks(block_dir: &Path, mounts: &HashMap<String, String>) -> Vec<Disk
             .to_string();
         let size_bytes = disk_bytes(&disk_path);
         let model = read_trimmed(&disk_path.join("device/model"));
+        let media_type = match read_u64(&disk_path.join("queue/rotational")) {
+            Some(0) => Some(
+                if disk_name.starts_with("nvme") {
+                    "NVMe SSD"
+                } else {
+                    "SSD"
+                }
+                .to_string(),
+            ),
+            Some(1) => Some("HDD".to_string()),
+            _ => None,
+        };
+        let removable = read_u64(&disk_path.join("removable")).unwrap_or(0) == 1;
 
         let mut part_paths =
             sorted_dir_entries(&disk_path, |name, _| is_partition_of(name, &disk_name));
@@ -165,6 +178,8 @@ fn collect_disks(block_dir: &Path, mounts: &HashMap<String, String>) -> Vec<Disk
             size_bytes,
             size_human: format_bytes_short(size_bytes),
             model,
+            media_type,
+            removable,
             partitions,
         });
     }
@@ -250,6 +265,8 @@ mod tests {
 
         root.write("sys/block/nvme0n1/size", "2097152\n"); // 1 GiB
         root.write("sys/block/nvme0n1/device/model", "Samsung SSD 980\n");
+        root.write("sys/block/nvme0n1/queue/rotational", "0\n");
+        root.write("sys/block/nvme0n1/removable", "0\n");
         root.write("sys/block/nvme0n1/nvme0n1p1/size", "1048576\n"); // 512 MiB
         root.write("sys/block/nvme0n1/nvme0n1p2/size", "524288\n");
         root.write("sys/block/nvme0n1/nvme0n1p10/size", "524288\n");
@@ -282,6 +299,8 @@ mod tests {
         assert_eq!(disk.size_bytes, 2097152 * 512);
         assert_eq!(disk.size_human, "1.00G");
         assert_eq!(disk.model.as_deref(), Some("Samsung SSD 980"));
+        assert_eq!(disk.media_type.as_deref(), Some("NVMe SSD"));
+        assert!(!disk.removable);
         assert_eq!(disk.partitions.len(), 3);
         assert_eq!(disk.partitions[0].name, "nvme0n1p1");
         assert_eq!(disk.partitions[1].name, "nvme0n1p2");

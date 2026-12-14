@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -52,6 +53,93 @@ where
 
     paths.sort();
     paths
+}
+
+/// Read a `KEY=VALUE` field from a sysfs `uevent` file.
+pub fn read_uevent_field(path: &Path, key: &str) -> Option<String> {
+    let content = fs::read_to_string(path).ok()?;
+    let prefix = format!("{key}=");
+    for line in content.lines() {
+        if let Some(val) = line.strip_prefix(&prefix) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Lookup database for `pci.ids` and `usb.ids` hardware ID tables.
+#[derive(Debug, Default)]
+pub struct IdsDb {
+    vendors: HashMap<u16, (String, HashMap<u16, String>)>,
+}
+
+impl IdsDb {
+    /// Load and parse the first existing IDs database from `paths`.
+    pub fn load(paths: &[&Path]) -> Self {
+        let mut db = Self::default();
+        for path in paths {
+            if path.exists() {
+                if let Ok(content) = fs::read_to_string(path) {
+                    db.parse(&content);
+                }
+                break;
+            }
+        }
+        db
+    }
+
+    /// Parse `pci.ids` / `usb.ids` text content into vendor and device maps.
+    pub fn parse(&mut self, content: &str) {
+        let mut current_vendor: Option<u16> = None;
+
+        for line in content.lines() {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+
+            if !line.starts_with('\t') {
+                if let Some((id_str, name)) = line.split_once(|c: char| c.is_whitespace()) {
+                    if let Ok(vid) = u16::from_str_radix(id_str, 16) {
+                        let name = name.trim().to_string();
+                        if !name.is_empty() {
+                            self.vendors.insert(vid, (name, HashMap::new()));
+                            current_vendor = Some(vid);
+                        }
+                    } else {
+                        current_vendor = None;
+                    }
+                }
+            } else if !line.starts_with("\t\t") {
+                if let Some(vid) = current_vendor {
+                    let trimmed = line.trim_start_matches('\t');
+                    if let Some((id_str, name)) = trimmed.split_once(|c: char| c.is_whitespace()) {
+                        if let Ok(did) = u16::from_str_radix(id_str, 16) {
+                            let name = name.trim().to_string();
+                            if !name.is_empty() {
+                                if let Some((_, devices)) = self.vendors.get_mut(&vid) {
+                                    devices.insert(did, name);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Look up `(vendor_name, device_name)` for a 16-bit `(vendor_id, device_id)` pair.
+    pub fn lookup(&self, vendor_id: u16, device_id: u16) -> (Option<&str>, Option<&str>) {
+        let vname = self.vendors.get(&vendor_id).map(|(name, _)| name.as_str());
+        let dname = self
+            .vendors
+            .get(&vendor_id)
+            .and_then(|(_, devices)| devices.get(&device_id))
+            .map(|s| s.as_str());
+        (vname, dname)
+    }
 }
 
 /// Read the driver chip name from `<hwmon>/name`, falling back to the directory name.

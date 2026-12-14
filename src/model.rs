@@ -93,6 +93,14 @@ pub struct CpuReport {
     pub physical_cores: usize,
     pub cache_size: Option<String>,
     pub mhz: Option<u64>,
+    #[serde(default)]
+    pub min_mhz: Option<u64>,
+    #[serde(default)]
+    pub max_mhz: Option<u64>,
+    #[serde(default)]
+    pub governor: Option<String>,
+    #[serde(default)]
+    pub scaling_driver: Option<String>,
     pub per_core_mhz: Vec<u64>,
     pub flags: Vec<String>,
     pub load_avg_1m: f64,
@@ -191,6 +199,10 @@ pub struct DiskInfo {
     pub size_bytes: u64,
     pub size_human: String,
     pub model: Option<String>,
+    #[serde(default)]
+    pub media_type: Option<String>,
+    #[serde(default)]
+    pub removable: bool,
     pub partitions: Vec<PartitionInfo>,
 }
 
@@ -230,6 +242,8 @@ pub struct NetworkReport {
     pub interfaces: Vec<NetworkInterface>,
     pub default_gateway: Option<String>,
     pub default_interface: Option<String>,
+    #[serde(default)]
+    pub dns_servers: Vec<String>,
 }
 
 /// Network interface state from `/sys/class/net` and `/proc/net/dev`.
@@ -237,10 +251,18 @@ pub struct NetworkReport {
 pub struct NetworkInterface {
     pub name: String,
     pub if_type: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub mtu: Option<u32>,
     pub mac_address: Option<String>,
     pub operstate: String,
     pub speed_mbps: Option<u32>,
     pub duplex: Option<String>,
+    #[serde(default)]
+    pub ipv4_addrs: Vec<String>,
+    #[serde(default)]
+    pub ipv6_addrs: Vec<String>,
     pub rx_bytes: u64,
     pub tx_bytes: u64,
 }
@@ -269,6 +291,10 @@ pub struct BatteryInfo {
     pub technology: Option<String>,
     pub model: Option<String>,
     pub manufacturer: Option<String>,
+    #[serde(default)]
+    pub health_percent: Option<u8>,
+    #[serde(default)]
+    pub cycle_count: Option<u64>,
 }
 
 /// Mains/AC adapter online status.
@@ -319,6 +345,8 @@ pub struct UsbDevice {
     pub product_id: String,
     pub description: String,
     pub speed_mbps: Option<String>,
+    #[serde(default)]
+    pub usb_version: Option<String>,
 }
 
 /// PCI device discovered under `/sys/bus/pci/devices`.
@@ -330,6 +358,8 @@ pub struct PciDevice {
     pub class_id: u32,
     pub class_name: String,
     pub description: String,
+    #[serde(default)]
+    pub driver: Option<String>,
     pub link_speed: Option<String>,
     pub link_width: Option<String>,
 }

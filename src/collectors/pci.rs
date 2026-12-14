@@ -1,9 +1,7 @@
-use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
 
 use crate::model::PciDevice;
-use crate::sysfs::{read_trimmed, sorted_dir_entries};
+use crate::sysfs::{read_trimmed, read_uevent_field, sorted_dir_entries, IdsDb};
 
 const DEFAULT_PCI_IDS_PATHS: &[&str] = &[
     "/usr/share/hwdata/pci.ids",
@@ -136,75 +134,6 @@ pub fn class_name(class: u32) -> String {
     }
 }
 
-struct PciDb {
-    vendors: HashMap<u16, (String, HashMap<u16, String>)>,
-}
-
-impl PciDb {
-    fn load(paths: &[&Path]) -> Self {
-        let mut db = PciDb {
-            vendors: HashMap::new(),
-        };
-
-        for path in paths {
-            if path.exists() {
-                if let Ok(content) = fs::read_to_string(path) {
-                    db.parse(&content);
-                }
-                break;
-            }
-        }
-
-        db
-    }
-
-    fn parse(&mut self, content: &str) {
-        let mut current_vendor: Option<u16> = None;
-
-        for line in content.lines() {
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-
-            if !line.starts_with('\t') {
-                if let Some((id_str, name)) = line.split_once(|c: char| c.is_whitespace()) {
-                    if let Ok(vid) = u16::from_str_radix(id_str, 16) {
-                        let name = name.trim().to_string();
-                        if !name.is_empty() {
-                            self.vendors.insert(vid, (name, HashMap::new()));
-                            current_vendor = Some(vid);
-                        }
-                    }
-                }
-            } else if !line.starts_with("\t\t") {
-                if let Some(vid) = current_vendor {
-                    let trimmed = line.trim_start_matches('\t');
-                    if let Some((id_str, name)) = trimmed.split_once(|c: char| c.is_whitespace()) {
-                        if let Ok(did) = u16::from_str_radix(id_str, 16) {
-                            let name = name.trim().to_string();
-                            if !name.is_empty() {
-                                if let Some((_, devices)) = self.vendors.get_mut(&vid) {
-                                    devices.insert(did, name);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    fn lookup(&self, vendor_id: u16, device_id: u16) -> (Option<&str>, Option<&str>) {
-        let vname = self.vendors.get(&vendor_id).map(|(name, _)| name.as_str());
-        let dname = self
-            .vendors
-            .get(&vendor_id)
-            .and_then(|(_, devices)| devices.get(&device_id))
-            .map(|s| s.as_str());
-        (vname, dname)
-    }
-}
-
 /// Collect PCI devices from `<sys_root>/bus/pci/devices` using the first available `pci.ids` file.
 pub fn collect_from(sys_root: &Path, pci_ids_paths: &[&Path]) -> Result<Vec<PciDevice>, String> {
     let pci_dir = sys_root.join("bus/pci/devices");
@@ -212,7 +141,7 @@ pub fn collect_from(sys_root: &Path, pci_ids_paths: &[&Path]) -> Result<Vec<PciD
         return Ok(Vec::new());
     }
 
-    let db = PciDb::load(pci_ids_paths);
+    let db = IdsDb::load(pci_ids_paths);
     let device_paths = sorted_dir_entries(&pci_dir, |_, _| true);
     let mut devices = Vec::with_capacity(device_paths.len());
 
@@ -230,8 +159,11 @@ pub fn collect_from(sys_root: &Path, pci_ids_paths: &[&Path]) -> Result<Vec<PciD
         let vendor_id = hex_u16(&read_trimmed(&dev_path.join("vendor")).unwrap_or_default());
         let device_id = hex_u16(&read_trimmed(&dev_path.join("device")).unwrap_or_default());
         let class_id = hex_u32(&read_trimmed(&dev_path.join("class")).unwrap_or_default());
-        let link_speed = read_trimmed(&dev_path.join("current_link_speed"));
-        let link_width = read_trimmed(&dev_path.join("current_link_width"));
+        let driver = read_uevent_field(&dev_path.join("uevent"), "DRIVER");
+        let link_speed = read_trimmed(&dev_path.join("current_link_speed"))
+            .filter(|s| !s.eq_ignore_ascii_case("unknown"));
+        let link_width = read_trimmed(&dev_path.join("current_link_width"))
+            .filter(|w| !w.eq_ignore_ascii_case("unknown") && w != "0" && w != "255");
 
         let class_desc = class_name(class_id);
         let (vname, dname) = db.lookup(vendor_id, device_id);
@@ -248,6 +180,7 @@ pub fn collect_from(sys_root: &Path, pci_ids_paths: &[&Path]) -> Result<Vec<PciD
             class_id,
             class_name: class_desc,
             description,
+            driver,
             link_speed,
             link_width,
         });
@@ -291,9 +224,7 @@ mod tests {
 10de  NVIDIA Corporation
 \t2504  GA106 [GeForce RTX 3060 Lite Hash Rate]
 ";
-        let mut db = PciDb {
-            vendors: HashMap::new(),
-        };
+        let mut db = IdsDb::default();
         db.parse(mock_pci_ids);
 
         assert_eq!(
@@ -325,6 +256,7 @@ mod tests {
         root.write("sys/bus/pci/devices/0000:00:02.0/vendor", "0x8086\n");
         root.write("sys/bus/pci/devices/0000:00:02.0/device", "0x5678\n");
         root.write("sys/bus/pci/devices/0000:00:02.0/class", "0x030000\n");
+        root.write("sys/bus/pci/devices/0000:00:02.0/uevent", "DRIVER=i915\n");
         root.write(
             "sys/bus/pci/devices/0000:00:02.0/current_link_speed",
             "8.0 GT/s PCIe\n",
@@ -340,6 +272,7 @@ mod tests {
         assert_eq!(devices[0].slot, "00:02.0");
         assert_eq!(devices[0].vendor_id, 0x8086);
         assert_eq!(devices[0].device_id, 0x5678);
+        assert_eq!(devices[0].driver.as_deref(), Some("i915"));
         assert_eq!(devices[0].link_speed.as_deref(), Some("8.0 GT/s PCIe"));
         assert_eq!(devices[0].link_width.as_deref(), Some("16"));
         assert_eq!(

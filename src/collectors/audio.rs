@@ -137,8 +137,7 @@ mod tests {
                 class_id: 0x040300,
                 class_name: "Audio device".into(),
                 description: "Audio device: Intel Corporation Alder Lake PCH-P High Definition Audio Controller".into(),
-                link_speed: None,
-                link_width: None,
+                ..Default::default()
             },
             PciDevice {
                 slot: "00:14.0".into(),
@@ -147,8 +146,7 @@ mod tests {
                 class_id: 0x0c0330,
                 class_name: "USB controller (xHCI)".into(),
                 description: "USB controller (xHCI): Intel".into(),
-                link_speed: None,
-                link_width: None,
+                ..Default::default()
             },
         ];
 

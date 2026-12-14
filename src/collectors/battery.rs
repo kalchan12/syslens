@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crate::model::{AcAdapterInfo, BatteryInfo, PowerReport};
-use crate::sysfs::{read_trimmed, read_u64, sorted_dir_entries};
+use crate::sysfs::{read_trimmed, read_u64, saturating_pct, sorted_dir_entries};
 
 fn round_one_decimal(val: f64) -> f64 {
     (val * 10.0).round() / 10.0
@@ -50,8 +50,10 @@ pub fn collect_from(sys_root: &Path) -> Result<PowerReport, String> {
 
         if ps_type == "Battery" || name.starts_with("BAT") {
             let energy_full_uwh = read_u64(&entry.join("energy_full"));
+            let energy_full_design_uwh = read_u64(&entry.join("energy_full_design"));
             let energy_now_uwh = read_u64(&entry.join("energy_now"));
             let charge_full_uah = read_u64(&entry.join("charge_full"));
+            let charge_full_design_uah = read_u64(&entry.join("charge_full_design"));
             let charge_now_uah = read_u64(&entry.join("charge_now"));
             let voltage_uv = read_u64(&entry.join("voltage_now"));
 
@@ -60,6 +62,15 @@ pub fn collect_from(sys_root: &Path) -> Result<PowerReport, String> {
                 compute_watt_hours(energy_full_uwh, charge_full_uah, voltage_uv);
             let watt_hours_now = compute_watt_hours(energy_now_uwh, charge_now_uah, voltage_uv);
             let watts_now = compute_watts_now(&entry, voltage_uv);
+
+            let health_percent = match (energy_full_uwh, energy_full_design_uwh) {
+                (Some(full), Some(design)) if design > 0 => Some(saturating_pct(full, design)),
+                _ => match (charge_full_uah, charge_full_design_uah) {
+                    (Some(full), Some(design)) if design > 0 => Some(saturating_pct(full, design)),
+                    _ => None,
+                },
+            };
+            let cycle_count = read_u64(&entry.join("cycle_count"));
 
             report.batteries.push(BatteryInfo {
                 name,
@@ -76,6 +87,8 @@ pub fn collect_from(sys_root: &Path) -> Result<PowerReport, String> {
                 technology: read_trimmed(&entry.join("technology")),
                 model: read_trimmed(&entry.join("model_name")),
                 manufacturer: read_trimmed(&entry.join("manufacturer")),
+                health_percent,
+                cycle_count,
             });
         } else if ps_type == "Mains"
             || name.starts_with("AC")
@@ -109,8 +122,10 @@ mod tests {
         root.write("class/power_supply/BAT0/status", "Discharging\n");
         root.write("class/power_supply/BAT0/capacity", "75\n");
         root.write("class/power_supply/BAT0/energy_full", "50000000\n");
+        root.write("class/power_supply/BAT0/energy_full_design", "60000000\n");
         root.write("class/power_supply/BAT0/energy_now", "37500000\n");
         root.write("class/power_supply/BAT0/power_now", "12500000\n");
+        root.write("class/power_supply/BAT0/cycle_count", "142\n");
         root.write("class/power_supply/BAT0/technology", "Li-poly\n");
 
         // Charge-based battery (charge_full * voltage_now)
@@ -131,6 +146,8 @@ mod tests {
         assert_eq!(power.batteries[0].watt_hours_design, Some(50.0));
         assert_eq!(power.batteries[0].watt_hours_now, Some(37.5));
         assert_eq!(power.batteries[0].watts_now, Some(12.5));
+        assert_eq!(power.batteries[0].health_percent, Some(83));
+        assert_eq!(power.batteries[0].cycle_count, Some(142));
 
         assert_eq!(power.batteries[1].watt_hours_design, Some(45.6));
         assert_eq!(power.batteries[1].watts_now, Some(11.4));
